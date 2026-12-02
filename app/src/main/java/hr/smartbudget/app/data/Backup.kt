@@ -55,6 +55,7 @@ data class SadrzajKopije(
     val pozicije: List<Pozicija> = emptyList(),
     val promjenePozicija: List<PromjenaPozicije> = emptyList(),
     val rezervacije: List<Rezervacija> = emptyList(),
+    val promjeneTekuceg: List<PromjenaTekuceg> = emptyList(),
 )
 
 /**
@@ -183,6 +184,7 @@ class BackupManager private constructor(private val context: Context) {
                 pozicije = db.pozicije().sve(),
                 promjenePozicija = db.pozicije().svePromjene(),
                 rezervacije = db.rezervacije().sve(),
+                promjeneTekuceg = db.promjeneTekuceg().sve(),
             )
         }
     }
@@ -227,6 +229,8 @@ class BackupManager private constructor(private val context: Context) {
             db.pozicije().umetniPromjene(k.promjenePozicija)
             db.rezervacije().obrisiSve()
             db.rezervacije().umetni(k.rezervacije)
+            db.promjeneTekuceg().obrisiSve()
+            db.promjeneTekuceg().umetni(k.promjeneTekuceg)
         }
         k.postavkeAplikacije?.let { AppPostavke.get(context).vratiIzKopije(it) }
         hr.smartbudget.app.widget.StanjeWidget.osvjezi(context)
@@ -235,7 +239,7 @@ class BackupManager private constructor(private val context: Context) {
     companion object {
         const val ZADRZI = 10
         /** 2: ručni rasponi ciklusa; 3: računi, ciljevi, prijenosi i podjele; 4: uplate na ciljeve; 5: novčanici u valutama; 6: prijenosi na štednju; 7: veza štednje na prijenos; 8: postavke aplikacije; 9: ulaganja; 10: ručno uneseni zapisi i obveznice; 11: upis dobiti zapisa (stariji formati se i dalje mogu vratiti). */
-        private const val VERZIJA_FORMATA = 12
+        private const val VERZIJA_FORMATA = 13
 
         @Volatile private var instance: BackupManager? = null
         fun get(context: Context): BackupManager = instance ?: synchronized(this) {
@@ -312,6 +316,9 @@ class BackupManager private constructor(private val context: Context) {
                     put("oslobodenoMillis", it.oslobodenoMillis ?: JSONObject.NULL)
                 }
             }))
+            put("promjeneTekuceg", JSONArray(k.promjeneTekuceg.map {
+                JSONObject().apply { put("id", it.id); put("racunId", it.racunId); put("iznosCenti", it.iznosCenti); put("opis", it.opis); put("datumMillis", it.datumMillis) }
+            }))
             put("prilagodbeCiklusa", JSONArray(k.prilagodbe.map {
                 JSONObject().apply { put("sidro", it.sidro); put("pocetakEpochDan", it.pocetakEpochDan) }
             }))
@@ -385,6 +392,9 @@ class BackupManager private constructor(private val context: Context) {
                 },
                 promjenePozicija = (o.optJSONArray("promjenePozicija") ?: JSONArray()).mapiraj {
                     PromjenaPozicije(it.getLong("id"), it.getLong("pozicijaId"), it.getLong("kolicinaMikro"), it.getLong("epochDan"), it.dugiIliNull("ulozenoCenti"), it.optString("napomena"))
+                },
+                promjeneTekuceg = (o.optJSONArray("promjeneTekuceg") ?: JSONArray()).mapiraj {
+                    PromjenaTekuceg(it.getLong("id"), it.getLong("racunId"), it.getLong("iznosCenti"), it.optString("opis"), it.getLong("datumMillis"))
                 },
                 rezervacije = (o.optJSONArray("rezervacije") ?: JSONArray()).mapiraj {
                     Rezervacija(it.getLong("id"), it.getLong("iznosCenti"), it.optString("napomena"), it.getLong("kreiranMillis"), it.dugiIliNull("oslobodenoMillis"))

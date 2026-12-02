@@ -45,6 +45,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import hr.smartbudget.app.data.PromjenaTekuceg
 import hr.smartbudget.app.data.Racun
 import hr.smartbudget.app.data.Rezervacija
 import hr.smartbudget.app.domain.HrDatum
@@ -81,8 +82,13 @@ fun TekuciRacunKartica(
     onOslobodi: (Rezervacija) -> Unit,
     onObrisiRezervaciju: (Rezervacija) -> Unit,
     onPostaviTekuci: (Racun) -> Unit,
+    onSpremiPotrosnju: (PromjenaTekuceg) -> Unit = {},
+    onObrisiPotrosnju: (PromjenaTekuceg) -> Unit = {},
 ) {
     var unosStanja by remember { mutableStateOf(false) }
+    var potrosnja by remember { mutableStateOf<PromjenaTekuceg?>(null) }
+    var novaPotrosnja by remember { mutableStateOf(false) }
+    var svePotrosnje by remember { mutableStateOf(false) }
     var rezervacija by remember { mutableStateOf<Rezervacija?>(null) }
     var novaRezervacija by remember { mutableStateOf(false) }
     var biramRacun by remember { mutableStateOf(false) }
@@ -125,6 +131,23 @@ fun TekuciRacunKartica(
             )
             TonalniGumb("Unesi stanje računa", { unosStanja = true }, Modifier.fillMaxWidth(), ikona = "edit", boja = Neon.Cijan, visina = 46.dp)
 
+            OznakaPolja("Potrošeno sa štednje računa")
+            if (s.promjene.isEmpty()) {
+                Text(
+                    "Trošak plaćen s računa, a ne iz prihoda ciklusa (npr. popravak auta iz ušteđevine): umanjuje stanje računa, ali ne i iznos raspoloživ u ciklusu.",
+                    style = Tip.malo.copy(fontSize = 12.sp),
+                )
+            }
+            (if (svePotrosnje) s.promjene else s.promjene.take(5)).forEach { p -> RedPotrosnje(p) { potrosnja = p } }
+            if (s.promjene.size > 5) {
+                Text(
+                    if (svePotrosnje) "Prikaži manje" else "Prikaži sve (${s.promjene.size})",
+                    style = Tip.oznaka, color = Neon.Cijan,
+                    modifier = Modifier.clickable { svePotrosnje = !svePotrosnje }.padding(vertical = 4.dp),
+                )
+            }
+            TonalniGumb("Potroši sa štednje računa", { novaPotrosnja = true }, Modifier.fillMaxWidth(), ikona = "minus", boja = Neon.Narancasta, visina = 44.dp)
+
             OznakaPolja("Rezervirana sredstva")
             if (s.aktivne.isEmpty()) {
                 Text("Iznos koji je na računu za nešto određeno i ne smije se trošiti. Kad stanje padne ispod rezerviranog, zaslon postaje crven.", style = Tip.malo.copy(fontSize = 12.sp))
@@ -146,6 +169,13 @@ fun TekuciRacunKartica(
     }
 
     if (unosStanja && s != null) UnosStanjaDijalog(s.racun, s.stanje, { onSpremiStanje(s.racun, it); unosStanja = false }) { unosStanja = false }
+    if (s != null && (novaPotrosnja || potrosnja != null)) {
+        PotrosnjaDijalog(
+            potrosnja, s,
+            onSpremi = { onSpremiPotrosnju(it); novaPotrosnja = false; potrosnja = null },
+            onObrisi = potrosnja?.let { p -> { onObrisiPotrosnju(p); potrosnja = null } },
+        ) { novaPotrosnja = false; potrosnja = null }
+    }
     if (novaRezervacija) RezervacijaDijalog(null, { onSpremiRezervaciju(it); novaRezervacija = false }, null, null) { novaRezervacija = false }
     rezervacija?.let { r ->
         RezervacijaDijalog(
@@ -452,5 +482,102 @@ private fun GrafRacuna(tocke: List<TockaRacuna>, odabrani: Int, onOdabir: (Int) 
             drawCircle(Neon.Pozadina, 5.dp.toPx(), Offset(xo, y(t.stanje.toDouble())))
             drawCircle(Neon.Cijan, 5.dp.toPx(), Offset(xo, y(t.stanje.toDouble())), style = Stroke(2.dp.toPx()))
         }
+    }
+}
+
+
+@Composable
+private fun RedPotrosnje(p: PromjenaTekuceg, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Neon.Ispuna)
+            .clickable(onClickLabel = "Uredi potrošnju", onClick = onClick).padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(p.opis.ifBlank { "Bez opisa" }, style = Tip.tijelo.copy(fontSize = 14.sp), maxLines = 1)
+            Text(trenutak(p.datumMillis), style = Tip.oznaka.copy(fontWeight = FontWeight.Normal, fontSize = 12.sp))
+        }
+        Text(
+            Novac.predznak(p.iznosCenti), style = Tip.iznos.copy(fontSize = 15.sp),
+            color = if (p.iznosCenti < 0) Neon.Crvena else Neon.Zelena, modifier = Modifier.skrivaStednju(),
+        )
+    }
+}
+
+/** Potrošnja sa štednje tekućeg računa: iznos, za što i datum; ne dira iznos raspoloživ u ciklusu. */
+@Composable
+private fun PotrosnjaDijalog(
+    postojeca: PromjenaTekuceg?,
+    s: StanjeTekuceg,
+    onSpremi: (PromjenaTekuceg) -> Unit,
+    onObrisi: (() -> Unit)?,
+    onZatvori: () -> Unit,
+) {
+    val zona = ZoneId.systemDefault()
+    var iznos by remember { mutableStateOf(postojeca?.let { Novac.broj(kotlin.math.abs(it.iznosCenti)) } ?: "") }
+    var opis by remember { mutableStateOf(postojeca?.opis ?: "") }
+    var datum by remember { mutableStateOf(Instant.ofEpochMilli(postojeca?.datumMillis ?: System.currentTimeMillis()).atZone(zona).toLocalDate()) }
+    var biramDatum by remember { mutableStateOf(false) }
+    var greska by remember { mutableStateOf<String?>(null) }
+    var brisem by remember { mutableStateOf(false) }
+    val c = Novac.parsiraj(iznos) ?: 0L
+    // Kod uređivanja: stanje bez ove potrošnje
+    val raspolozivo = s.stanje - (postojeca?.iznosCenti ?: 0L)
+    fun millis(): Long {
+        val danas = java.time.LocalDate.now(zona)
+        // Današnji datum: trenutak unosa; drugi dan: podne tog dana (zadržava vrijeme kod uređivanja istog dana)
+        postojeca?.let { p -> if (Instant.ofEpochMilli(p.datumMillis).atZone(zona).toLocalDate() == datum) return p.datumMillis }
+        return if (datum == danas) System.currentTimeMillis() else datum.atTime(12, 0).atZone(zona).toInstant().toEpochMilli()
+    }
+    val prijeUnosaStanja = s.racun.sidroMillis?.let { datum.atTime(23, 59).atZone(zona).toInstant().toEpochMilli() < it } == true
+    AlertDialog(
+        onDismissRequest = onZatvori,
+        containerColor = Neon.Sheet,
+        title = { Text(if (postojeca == null) "Potroši sa štednje računa" else "Potrošnja sa štednje", color = Neon.Tekst) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "Umanjuje stanje računa ${s.racun.naziv}, ali ne i iznos raspoloživ u ciklusu na Početnoj.",
+                    color = Neon.TekstSvijetliSiv, fontSize = 13.sp, lineHeight = 18.sp,
+                )
+                OznakaPolja("Iznos (${Novac.simbol})")
+                NeonPolje(iznos, { iznos = it; greska = null }, Modifier.fillMaxWidth(), placeholder = "0,00", uCentima = true)
+                OznakaPolja("Za što")
+                NeonPolje(opis, { opis = it }, Modifier.fillMaxWidth(), placeholder = "npr. popravak auta, godišnje osiguranje")
+                GumbPolja("calendar", "Datum ${HrDatum.puni(datum)}", Modifier.fillMaxWidth()) { biramDatum = true }
+                when {
+                    prijeUnosaStanja -> Text(
+                        "Stanje računa uneseno je nakon ovog datuma i već sadrži ovaj trošak, pa ga ovaj unos ne mijenja.",
+                        color = Neon.Jantar, fontSize = 12.sp, lineHeight = 16.sp,
+                    )
+                    c > 0 && raspolozivo - c < 0 -> Text("Račun će biti u minusu: ${Novac.stanje(raspolozivo - c)}.", color = Neon.Crvena, fontSize = 12.sp)
+                    c > 0 && s.rezervirano > 0 && raspolozivo - c < s.rezervirano -> Text(
+                        "Ovim iznosom zadirete u rezervirana sredstva (slobodno je ${Novac.stanje(raspolozivo - s.rezervirano)}).",
+                        color = Neon.Crvena, fontSize = 12.sp, lineHeight = 16.sp,
+                    )
+                    c > 0 -> Text("Stanje računa nakon toga: ${Novac.stanje(raspolozivo - c)}", style = Tip.oznaka.copy(fontWeight = FontWeight.Normal))
+                }
+                greska?.let { Text(it, color = Neon.Crvena, fontSize = 12.sp) }
+            }
+        },
+        confirmButton = {
+            TextButton({
+                if (c <= 0) greska = "Unesite iznos."
+                else onSpremi(
+                    (postojeca ?: PromjenaTekuceg(racunId = s.racun.id, iznosCenti = 0, datumMillis = 0))
+                        .copy(iznosCenti = -c, opis = opis.trim(), datumMillis = millis()),
+                )
+            }) { Text("Spremi", color = Neon.Zelena, fontWeight = FontWeight.Bold) }
+        },
+        dismissButton = {
+            Row {
+                if (onObrisi != null) TextButton({ brisem = true }) { Text("Obriši", color = Neon.Crvena) }
+                TextButton(onZatvori) { Text("Odustani", color = Neon.TekstSiv) }
+            }
+        },
+    )
+    if (biramDatum) BiracDatumaDijalog(datum, { datum = it }) { biramDatum = false }
+    if (brisem && onObrisi != null) {
+        PotvrdaBrisanja("Obrisati potrošnju?", "Stanje računa vraća se za taj iznos.", { brisem = false }) { brisem = false; onObrisi() }
     }
 }

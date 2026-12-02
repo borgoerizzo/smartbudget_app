@@ -196,6 +196,27 @@ interface RezervacijaDao {
 }
 
 @Dao
+interface PromjenaTekucegDao {
+    @Query("SELECT * FROM promjene_tekuceg ORDER BY datumMillis DESC, id DESC")
+    fun promatrajSve(): Flow<List<PromjenaTekuceg>>
+
+    @Query("SELECT * FROM promjene_tekuceg ORDER BY id")
+    suspend fun sve(): List<PromjenaTekuceg>
+
+    @Upsert
+    suspend fun spremi(p: PromjenaTekuceg): Long
+
+    @Delete
+    suspend fun obrisi(p: PromjenaTekuceg)
+
+    @Insert
+    suspend fun umetni(lista: List<PromjenaTekuceg>)
+
+    @Query("DELETE FROM promjene_tekuceg")
+    suspend fun obrisiSve()
+}
+
+@Dao
 interface CiljDao {
     @Query("SELECT * FROM ciljevi ORDER BY rokEpochDan IS NULL, rokEpochDan, id")
     fun promatrajSve(): Flow<List<CiljStednje>>

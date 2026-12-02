@@ -248,8 +248,16 @@ class BudgetViewModel(app: Application) : AndroidViewModel(app) {
         .map { l -> l.map { it.transakcija } }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    val promjeneTekuceg: StateFlow<List<hr.smartbudget.app.data.PromjenaTekuceg>> = repo.db.promjeneTekuceg().promatrajSve()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** Unosi po računima zajedno s potrošnjom sa štednje tekućeg računa (ne ulazi u ciklus). */
+    private val unosiRacuna: StateFlow<List<hr.smartbudget.app.data.Transakcija>> = combine(sviUnosi, promjeneTekuceg, racuni) { tx, p, r ->
+        hr.smartbudget.app.domain.TekuciRacun.sUnosimaStednje(tx, p, r)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
     /** Stanje svakog računa: početno (ili ručno uneseno) stanje + njegove transakcije. */
-    val stanjaRacuna: StateFlow<List<StanjeRacunaUi>> = combine(racuni, sviUnosi) { r, tx ->
+    val stanjaRacuna: StateFlow<List<StanjeRacunaUi>> = combine(racuni, unosiRacuna) { r, tx ->
         r.map { StanjeRacunaUi(it, hr.smartbudget.app.domain.TekuciRacun.stanje(it, tx)) }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
@@ -259,8 +267,8 @@ class BudgetViewModel(app: Application) : AndroidViewModel(app) {
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     /** Stanje tekućeg računa s rezervacijama; null kad nijedan račun nije označen kao tekući. */
-    val tekuci: StateFlow<hr.smartbudget.app.domain.StanjeTekuceg?> = combine(racuni, sviUnosi, rezervacije) { r, tx, rez ->
-        hr.smartbudget.app.domain.TekuciRacun.stanjeTekuceg(r, tx, rez)
+    val tekuci: StateFlow<hr.smartbudget.app.domain.StanjeTekuceg?> = combine(racuni, sviUnosi, rezervacije, promjeneTekuceg) { r, tx, rez, p ->
+        hr.smartbudget.app.domain.TekuciRacun.stanjeTekuceg(r, tx, rez, p)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     /** Razdoblje grafa tekućeg računa u danima. */
@@ -268,7 +276,7 @@ class BudgetViewModel(app: Application) : AndroidViewModel(app) {
     fun postaviDaneTekuceg(d: Int) { danaTekuceg.value = d }
 
     /** Stanje tekućeg računa po danima za analitiku. */
-    val tijekTekuceg: StateFlow<List<hr.smartbudget.app.domain.TockaRacuna>> = combine(racuni, sviUnosi, rezervacije, danaTekuceg, danas) { r, tx, rez, n, d ->
+    val tijekTekuceg: StateFlow<List<hr.smartbudget.app.domain.TockaRacuna>> = combine(racuni, unosiRacuna, rezervacije, danaTekuceg, danas) { r, tx, rez, n, d ->
         val t = r.firstOrNull { it.tekuci } ?: return@combine emptyList()
         // Ne prije prvog unosa na račun (ili trenutka unosa stanja), da graf ne počinje praznim mjesecima.
         val zona = ZoneId.systemDefault()
@@ -282,6 +290,11 @@ class BudgetViewModel(app: Application) : AndroidViewModel(app) {
         repo.postaviStanjeRacuna(r, iznosCenti)
         _poruke.tryEmit("Stanje računa ${r.naziv}: ${Novac.stanje(iznosCenti)}")
     }
+    fun spremiPromjenuTekuceg(p: hr.smartbudget.app.data.PromjenaTekuceg) = repo.opseg.launch {
+        repo.spremiPromjenuTekuceg(p)
+        _poruke.tryEmit(if (p.id == 0L) "Potrošeno sa štednje računa: ${Novac.eur(-p.iznosCenti)}" else "Spremljeno")
+    }
+    fun obrisiPromjenuTekuceg(p: hr.smartbudget.app.data.PromjenaTekuceg) = repo.opseg.launch { repo.obrisiPromjenuTekuceg(p); _poruke.tryEmit("Obrisano") }
     fun postaviTekuci(r: Racun) = repo.opseg.launch { repo.postaviTekuci(r); _poruke.tryEmit("${r.naziv} je tekući račun") }
     fun spremiRezervaciju(r: hr.smartbudget.app.data.Rezervacija) = repo.opseg.launch {
         repo.spremiRezervaciju(r); _poruke.tryEmit(if (r.id == 0L) "Rezervirano ${Novac.eur(r.iznosCenti)}" else "Rezervacija spremljena")

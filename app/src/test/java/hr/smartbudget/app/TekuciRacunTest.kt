@@ -5,6 +5,7 @@ import hr.smartbudget.app.data.Rezervacija
 import hr.smartbudget.app.data.TipTransakcije
 import hr.smartbudget.app.data.Transakcija
 import hr.smartbudget.app.domain.TekuciRacun
+import hr.smartbudget.app.domain.zbroj
 import hr.smartbudget.app.ui.screens.KARTICE_ANALITIKE
 import hr.smartbudget.app.ui.screens.poredaj
 import org.junit.Assert.assertEquals
@@ -72,6 +73,21 @@ class TekuciRacunTest {
         assertEquals(listOf(360_000L, 350_000L, 350_000L, 550_000L, 545_000L), tocke.map { it.stanje })
         // Svaka točka jednaka izravnom izračunu
         tocke.forEach { p -> assertEquals(TekuciRacun.stanje(racun, lista, t(p.datum, 24) - 1), p.stanje) }
+    }
+
+    @Test fun potrosnjaSaStednjeRacuna() {
+        // 3.500 € na računu, plaća 2.000 €, pa 400 € sa štednje računa (popravak auta): ciklus ostaje +2.000 €
+        val tx = listOf(tx(200_000, t(dan, 11), prihod = true))
+        val p = listOf(hr.smartbudget.app.data.PromjenaTekuceg(1, racunId = 1, iznosCenti = -40_000, opis = "Popravak auta", datumMillis = t(dan, 12)))
+        val s = TekuciRacun.stanjeTekuceg(listOf(racun), tx, emptyList(), p)!!
+        assertEquals(510_000L, s.stanje)
+        assertEquals(1, s.promjene.size)
+        // Nisu prava transakcija: ne ulaze u prihode i troškove ciklusa
+        val sve = TekuciRacun.sUnosimaStednje(tx, p, listOf(racun))
+        assertEquals(hr.smartbudget.app.domain.Zbroj(200_000, 0), sve.map { hr.smartbudget.app.data.TransakcijaSKategorijom(it, hr.smartbudget.app.data.Kategorija(1, "x", "#000", "star", TipTransakcije.TROSAK)) }.zbroj())
+        // Potrošnja s datumom prije unosa stanja ne mijenja današnje stanje
+        val ranije = p.map { it.copy(datumMillis = t(dan, 9)) }
+        assertEquals(550_000L, TekuciRacun.stanjeTekuceg(listOf(racun), tx, emptyList(), ranije)!!.stanje)
     }
 
     @Test fun novaKarticaNaZadanoMjesto() {

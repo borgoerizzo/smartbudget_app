@@ -1,5 +1,6 @@
 package hr.smartbudget.app.domain
 
+import hr.smartbudget.app.data.PromjenaTekuceg
 import hr.smartbudget.app.data.Racun
 import hr.smartbudget.app.data.Rezervacija
 import hr.smartbudget.app.data.TipTransakcije
@@ -15,6 +16,8 @@ data class StanjeTekuceg(
     /** Zbroj aktivnih rezervacija. */
     val rezervirano: Long,
     val rezervacije: List<Rezervacija>,
+    /** Potrošnja sa štednje računa (mimo ciklusa), najnovija prva. */
+    val promjene: List<PromjenaTekuceg> = emptyList(),
 ) {
     /** Korisnik je unio stvarno stanje (inače se računa iz početnog stanja i unosa). */
     val uneseno get() = racun.sidroCenti != null && racun.sidroMillis != null
@@ -52,9 +55,25 @@ object TekuciRacun {
     fun rezervirano(rez: List<Rezervacija>, uMillis: Long = Long.MAX_VALUE): Long =
         rez.filter { it.kreiranMillis <= uMillis && (it.oslobodenoMillis == null || it.oslobodenoMillis > uMillis) }.sumOf { it.iznosCenti }
 
-    fun stanjeTekuceg(racuni: List<Racun>, tx: List<Transakcija>, rez: List<Rezervacija>): StanjeTekuceg? {
+    fun stanjeTekuceg(racuni: List<Racun>, tx: List<Transakcija>, rez: List<Rezervacija>, promjene: List<PromjenaTekuceg> = emptyList()): StanjeTekuceg? {
         val r = racuni.firstOrNull { it.tekuci } ?: return null
-        return StanjeTekuceg(r, stanje(r, tx), rezervirano(rez), rez)
+        return StanjeTekuceg(r, stanje(r, sUnosimaStednje(tx, promjene, racuni)), rezervirano(rez), rez, promjene.filter { it.racunId == r.id })
+    }
+
+    /**
+     * Unosi s dodanom potrošnjom sa štednje računa (kao unosi na taj račun), za stanja računa i graf.
+     * Nisu prave transakcije: ne ulaze u ciklus, prihode ni troškove.
+     */
+    fun sUnosimaStednje(tx: List<Transakcija>, promjene: List<PromjenaTekuceg>, racuni: List<Racun>): List<Transakcija> {
+        if (promjene.isEmpty()) return tx
+        val nazivi = racuni.associate { it.id to it.naziv }
+        return tx + promjene.mapNotNull { p ->
+            val naziv = nazivi[p.racunId] ?: return@mapNotNull null
+            Transakcija(
+                tip = if (p.iznosCenti >= 0) TipTransakcije.PRIHOD else TipTransakcije.TROSAK, iznosCenti = kotlin.math.abs(p.iznosCenti),
+                datumVrijeme = p.datumMillis, kategorijaId = 0, opis = p.opis, nacinPlacanja = naziv, jePrijenos = true,
+            )
+        }
     }
 
     /** Stanje na kraju svakog dana od [od] do [doDana] (uključivo). */

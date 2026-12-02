@@ -580,7 +580,7 @@ class BudgetRepository private constructor(val context: Context) {
     // --- Tekući račun i rezervacije ---
 
     suspend fun stanjeTekuceg(): hr.smartbudget.app.domain.StanjeTekuceg? =
-        hr.smartbudget.app.domain.TekuciRacun.stanjeTekuceg(db.racuni().sve(), tDao.sve(), db.rezervacije().sve())
+        hr.smartbudget.app.domain.TekuciRacun.stanjeTekuceg(db.racuni().sve(), tDao.sve(), db.rezervacije().sve(), db.promjeneTekuceg().sve())
 
     /** Korisnik unosi stvarno stanje tekućeg računa (npr. s bankovne aplikacije) u ovom trenutku. */
     suspend fun postaviStanjeRacuna(r: Racun, iznosCenti: Long) {
@@ -593,6 +593,9 @@ class BudgetRepository private constructor(val context: Context) {
         db.withTransaction { db.racuni().sve().forEach { x -> if (x.tekuci != (x.id == r.id)) db.racuni().spremi(x.copy(tekuci = x.id == r.id)) } }
         promjena()
     }
+
+    suspend fun spremiPromjenuTekuceg(p: PromjenaTekuceg) { db.promjeneTekuceg().spremi(p); promjena() }
+    suspend fun obrisiPromjenuTekuceg(p: PromjenaTekuceg) { db.promjeneTekuceg().obrisi(p); promjena() }
 
     suspend fun spremiRezervaciju(r: Rezervacija) { db.rezervacije().spremi(r); promjena() }
     suspend fun obrisiRezervaciju(r: Rezervacija) { db.rezervacije().obrisi(r); promjena() }

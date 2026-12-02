@@ -302,6 +302,7 @@ private fun Aplikacija(vm: BudgetViewModel = viewModel()) {
                             hr.smartbudget.app.ui.screens.TekuciRacunKartica(
                                 tekuci, racuni, vm::postaviStanjeRacuna, vm::spremiRezervaciju,
                                 vm::oslobodiRezervaciju, vm::obrisiRezervaciju, vm::postaviTekuci,
+                                vm::spremiPromjenuTekuceg, vm::obrisiPromjenuTekuceg,
                             )
                         },
                     )

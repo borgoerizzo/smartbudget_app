@@ -284,3 +284,16 @@ data class Rezervacija(
 ) {
     val aktivna get() = oslobodenoMillis == null
 }
+
+/**
+ * Potrošnja (ili uplata) sa štednje na tekućem računu, mimo ciklusa: mijenja stanje tekućeg računa,
+ * ali ne i iznos raspoloživ u ciklusu. [iznosCenti] < 0 = potrošeno.
+ */
+@Entity(tableName = "promjene_tekuceg")
+data class PromjenaTekuceg(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val racunId: Long,
+    val iznosCenti: Long,
+    val opis: String = "",
+    val datumMillis: Long,
+)

@@ -11,9 +11,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
     entities = [
         Transakcija::class, Kategorija::class, PostavkeCiklusa::class, PonavljajuciUnos::class,
         PrilagodbaCiklusa::class, Racun::class, CiljStednje::class, UplataCilja::class, Novcanik::class, PromjenaNovcanika::class,
-        Pozicija::class, PromjenaPozicije::class, Rezervacija::class,
+        Pozicija::class, PromjenaPozicije::class, Rezervacija::class, PromjenaTekuceg::class,
     ],
-    version = 13,
+    version = 14,
     exportSchema = true,
 )
 abstract class BudgetDatabase : RoomDatabase() {
@@ -28,6 +28,7 @@ abstract class BudgetDatabase : RoomDatabase() {
     abstract fun novcanici(): NovcanikDao
     abstract fun pozicije(): PozicijaDao
     abstract fun rezervacije(): RezervacijaDao
+    abstract fun promjeneTekuceg(): PromjenaTekucegDao
 
     companion object {
         /** Tekući račun, Kartica i Gotovina (dosadašnji načini plaćanja). */
@@ -49,7 +50,7 @@ abstract class BudgetDatabase : RoomDatabase() {
         fun get(context: Context): BudgetDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, BudgetDatabase::class.java, "smartbudget.db")
                 .addCallback(Pocetni)
-                .addMigrations(MIGRACIJA_1_2, MIGRACIJA_2_3, MIGRACIJA_3_4, MIGRACIJA_4_5, MIGRACIJA_5_6, MIGRACIJA_6_7, MIGRACIJA_7_8, MIGRACIJA_8_9, MIGRACIJA_9_10, MIGRACIJA_10_11, MIGRACIJA_11_12, MIGRACIJA_12_13)
+                .addMigrations(MIGRACIJA_1_2, MIGRACIJA_2_3, MIGRACIJA_3_4, MIGRACIJA_4_5, MIGRACIJA_5_6, MIGRACIJA_6_7, MIGRACIJA_7_8, MIGRACIJA_8_9, MIGRACIJA_9_10, MIGRACIJA_10_11, MIGRACIJA_11_12, MIGRACIJA_12_13, MIGRACIJA_13_14)
                 .build()
                 .also { instance = it }
         }
@@ -215,6 +216,16 @@ abstract class BudgetDatabase : RoomDatabase() {
             db.execSQL(
                 "CREATE TABLE IF NOT EXISTS `rezervacije` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `iznosCenti` INTEGER NOT NULL, " +
                     "`napomena` TEXT NOT NULL, `kreiranMillis` INTEGER NOT NULL, `oslobodenoMillis` INTEGER)",
+            )
+        }
+    }
+
+    /** v14: potrošnja sa štednje na tekućem računu (mimo ciklusa). */
+    private object MIGRACIJA_13_14 : Migration(13, 14) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `promjene_tekuceg` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `racunId` INTEGER NOT NULL, " +
+                    "`iznosCenti` INTEGER NOT NULL, `opis` TEXT NOT NULL, `datumMillis` INTEGER NOT NULL)",
             )
         }
     }
