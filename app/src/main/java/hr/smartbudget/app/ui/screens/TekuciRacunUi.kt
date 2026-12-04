@@ -21,6 +21,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -131,21 +132,7 @@ fun TekuciRacunKartica(
             )
             TonalniGumb("Unesi stanje računa", { unosStanja = true }, Modifier.fillMaxWidth(), ikona = "edit", boja = Neon.Cijan, visina = 46.dp)
 
-            OznakaPolja("Potrošeno sa štednje računa")
-            if (s.promjene.isEmpty()) {
-                Text(
-                    "Trošak plaćen s računa, a ne iz prihoda ciklusa (npr. popravak auta iz ušteđevine): umanjuje stanje računa, ali ne i iznos raspoloživ u ciklusu.",
-                    style = Tip.malo.copy(fontSize = 12.sp),
-                )
-            }
-            (if (svePotrosnje) s.promjene else s.promjene.take(5)).forEach { p -> RedPotrosnje(p) { potrosnja = p } }
-            if (s.promjene.size > 5) {
-                Text(
-                    if (svePotrosnje) "Prikaži manje" else "Prikaži sve (${s.promjene.size})",
-                    style = Tip.oznaka, color = Neon.Cijan,
-                    modifier = Modifier.clickable { svePotrosnje = !svePotrosnje }.padding(vertical = 4.dp),
-                )
-            }
+            PotrosnjaSaStednje(s.promjene, svePotrosnje, { svePotrosnje = it }) { potrosnja = it }
             TonalniGumb("Potroši sa štednje računa", { novaPotrosnja = true }, Modifier.fillMaxWidth(), ikona = "minus", boja = Neon.Narancasta, visina = 44.dp)
 
             OznakaPolja("Rezervirana sredstva")
@@ -579,5 +566,79 @@ private fun PotrosnjaDijalog(
     if (biramDatum) BiracDatumaDijalog(datum, { datum = it }) { biramDatum = false }
     if (brisem && onObrisi != null) {
         PotvrdaBrisanja("Obrisati potrošnju?", "Stanje računa vraća se za taj iznos.", { brisem = false }) { brisem = false; onObrisi() }
+    }
+}
+
+
+private val RAZDOBLJA_POTROSNJE = listOf(12 to "1 god.", 24 to "2 god.", 36 to "3 god.", 0 to "Sve")
+
+/**
+ * Popis potrošnje sa štednje računa: sažet (samo zbroj) ili raširen, i samo zadnjih N mjeseci.
+ * Starije stavke se samo ne prikazuju; i dalje ulaze u stanje računa i graf.
+ */
+@Composable
+private fun PotrosnjaSaStednje(
+    promjene: List<PromjenaTekuceg>,
+    sve: Boolean,
+    onSve: (Boolean) -> Unit,
+    onOdabir: (PromjenaTekuceg) -> Unit,
+) {
+    val appPostavke = hr.smartbudget.app.data.AppPostavke.get(androidx.compose.ui.platform.LocalContext.current)
+    val postavke by appPostavke.stanje.collectAsState()
+    val rasireno = postavke.potrosnjaRasirena
+    val mjeseci = postavke.potrosnjaMjeseci
+    val zona = ZoneId.systemDefault()
+    val granica = if (mjeseci == 0) Long.MIN_VALUE
+        else java.time.LocalDate.now(zona).minusMonths(mjeseci.toLong()).atStartOfDay(zona).toInstant().toEpochMilli()
+    val prikazane = promjene.filter { it.datumMillis >= granica }
+    val skrivene = promjene.size - prikazane.size
+    val pocetakGodine = java.time.LocalDate.now(zona).withDayOfYear(1).atStartOfDay(zona).toInstant().toEpochMilli()
+    val oveGodine = promjene.filter { it.datumMillis >= pocetakGodine }.sumOf { it.iznosCenti }
+
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+            .clickable(enabled = promjene.isNotEmpty(), onClickLabel = if (rasireno) "Sažmi" else "Raširi") { appPostavke.postaviPotrosnjuRasirenu(!rasireno) }
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            (if (promjene.isEmpty()) "" else if (rasireno) "▾ " else "▸ ") + "Potrošeno sa štednje računa",
+            style = Tip.oznaka, modifier = Modifier.weight(1f),
+        )
+        if (promjene.isNotEmpty()) Text(if (rasireno) "Sažmi" else "Raširi", style = Tip.oznaka, color = Neon.Cijan)
+    }
+    if (promjene.isEmpty()) {
+        Text(
+            "Trošak plaćen s računa, a ne iz prihoda ciklusa (npr. popravak auta iz ušteđevine): umanjuje stanje računa, ali ne i iznos raspoloživ u ciklusu.",
+            style = Tip.malo.copy(fontSize = 12.sp),
+        )
+        return
+    }
+    // Sažetak je uvijek vidljiv: koliko je potrošeno ove godine i ukupno u prikazanom razdoblju
+    Row(Modifier.fillMaxWidth().skrivaStednju(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Plocica("Ove godine", Novac.predznak(oveGodine), "${promjene.count { it.datumMillis >= pocetakGodine }} stavki", if (oveGodine < 0) Neon.Crvena else Neon.Tekst, Modifier.weight(1f))
+        Plocica(
+            if (mjeseci == 0) "Ukupno" else "Zadnjih ${RAZDOBLJA_POTROSNJE.first { it.first == mjeseci }.second}",
+            Novac.predznak(prikazane.sumOf { it.iznosCenti }), "${prikazane.size} stavki", Neon.Crvena, Modifier.weight(1f),
+        )
+    }
+    if (!rasireno) return
+    Segmenti(
+        RAZDOBLJA_POTROSNJE.map { it.second }, RAZDOBLJA_POTROSNJE.indexOfFirst { it.first == mjeseci }.coerceAtLeast(0),
+        { appPostavke.postaviPotrosnjuMjeseci(RAZDOBLJA_POTROSNJE[it].first) },
+    )
+    (if (sve) prikazane else prikazane.take(5)).forEach { p -> RedPotrosnje(p) { onOdabir(p) } }
+    if (prikazane.size > 5) {
+        Text(
+            if (sve) "Prikaži manje" else "Prikaži sve (${prikazane.size})",
+            style = Tip.oznaka, color = Neon.Cijan,
+            modifier = Modifier.clickable { onSve(!sve) }.padding(vertical = 4.dp),
+        )
+    }
+    if (skrivene > 0) {
+        Text(
+            "Starije stavke ($skrivene) se ne prikazuju, ali i dalje ulaze u stanje računa i graf. Za prikaz odaberite dulje razdoblje ili Sve.",
+            style = Tip.oznaka.copy(fontWeight = FontWeight.Normal, fontSize = 11.sp, lineHeight = 15.sp),
+        )
     }
 }

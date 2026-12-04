@@ -38,6 +38,9 @@ data class StanjePostavki(
     /** Raspored kartica po zaslonu ("analitika", "budzeti"): redoslijed ključeva i skrivene kartice. */
     val rasporedi: Map<String, List<String>> = emptyMap(),
     val skrivene: Map<String, Set<String>> = emptyMap(),
+    /** Potrošnja sa štednje tekućeg računa: popis raširen i koliko mjeseci unatrag se prikazuje (0 = sve). */
+    val potrosnjaRasirena: Boolean = false,
+    val potrosnjaMjeseci: Int = 24,
 )
 
 class AppPostavke private constructor(context: Context) {
@@ -57,6 +60,8 @@ class AppPostavke private constructor(context: Context) {
         obavijestMinus = prefs.getBoolean("obavijestMinus", false),
         obavijestPrognoza = prefs.getBoolean("obavijestPrognoza", false),
         obavijestRok = prefs.getBoolean("obavijestRok", true),
+        potrosnjaRasirena = prefs.getBoolean("potrosnjaRasirena", false),
+        potrosnjaMjeseci = prefs.getInt("potrosnjaMjeseci", 24),
         podsjetnik = prefs.getBoolean("podsjetnik", false),
         podsjetnikMinuta = prefs.getInt("podsjetnikMinuta", 20 * 60),
         tjedni = prefs.getBoolean("tjedni", false),
@@ -88,6 +93,8 @@ class AppPostavke private constructor(context: Context) {
     fun postaviObavijestMinus(v: Boolean) = postavi("obavijestMinus", v)
     fun postaviObavijestPrognoza(v: Boolean) = postavi("obavijestPrognoza", v)
     fun postaviObavijestRok(v: Boolean) = postavi("obavijestRok", v)
+    fun postaviPotrosnjuRasirenu(v: Boolean) = postavi("potrosnjaRasirena", v)
+    fun postaviPotrosnjuMjeseci(m: Int) { prefs.edit().putInt("potrosnjaMjeseci", m).apply(); _stanje.value = ucitaj() }
 
     /** Već poslani podsjetnici na rok (ključ: ulaganje, rok i prag), da se svaki pošalje samo jednom. */
     fun rokoviPoslani(): Set<String> = prefs.getStringSet("rokoviPoslani", emptySet())!!.toSet()
