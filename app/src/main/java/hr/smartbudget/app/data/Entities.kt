@@ -296,4 +296,6 @@ data class PromjenaTekuceg(
     val iznosCenti: Long,
     val opis: String = "",
     val datumMillis: Long,
+    /** Veza s uplatom na cilj štednje ([UplataCilja.grupaId]) plaćenom sa štednje računa; null = samostalna potrošnja. */
+    val grupaId: Long? = null,
 )

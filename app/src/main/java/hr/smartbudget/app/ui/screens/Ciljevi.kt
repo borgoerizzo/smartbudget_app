@@ -72,6 +72,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import hr.smartbudget.app.data.CiljStednje
+import hr.smartbudget.app.data.BudgetRepository
 import hr.smartbudget.app.domain.HrDatum
 import hr.smartbudget.app.domain.Novac
 import hr.smartbudget.app.ui.Ikone
@@ -308,9 +309,20 @@ fun UplataCiljaSheet(
     t: hr.smartbudget.app.ui.StanjeTecajeva = hr.smartbudget.app.ui.StanjeTecajeva(),
     onOsvjezi: () -> Unit = {},
     onUValuti: (Long, hr.smartbudget.app.domain.Valuta) -> Unit = { _, _ -> },
+    /** Naziv tekućeg računa; ako je zadan, kod uplate se pita odakle je novac. */
+    tekuci: String? = null,
+    /** Uplata s odabranim izvorom (BudgetRepository.IZVOR_*); null = bez pitanja (stari način). */
+    onUplataSIzvorom: ((Long, String) -> Unit)? = null,
+    izvori: Map<Long, String> = emptyMap(),
+    onUrediUplatu: (UplataCilja, Long, Long) -> Unit = { _, _, _ -> },
+    onObrisiUplatu: (UplataCilja) -> Unit = {},
+    odredista: List<OdredisteUplate> = emptyList(),
+    onPrebaciUplatu: (UplataCilja, String) -> Unit = { _, _ -> },
 ) {
     val osnovna = osnovnaValuta()
     var jeUplata by remember { mutableStateOf(uplata) }
+    var izvor by remember { mutableStateOf<String?>(null) }
+    var uredujem by remember { mutableStateOf<UplataCilja?>(null) }
     var valuta by remember { mutableStateOf(osnovna) }
     var iznos by remember { mutableStateOf("") }
     var greska by remember { mutableStateOf<String?>(null) }
@@ -380,10 +392,15 @@ fun UplataCiljaSheet(
                 }
             }
         }
-        Text(
-            "Uplata samo bilježi koliko si odvojio za cilj; stanje računa se ne mijenja. Ako novac prebacuješ na štedni račun, unesi i prijenos.",
-            style = Tip.oznaka.copy(fontWeight = FontWeight.Normal, lineHeight = 16.sp),
-        )
+        val pitaj = jeUplata && uOsnovnoj && tekuci != null && onUplataSIzvorom != null
+        if (pitaj) {
+            IzvorUplate(tekuci!!, izvor) { izvor = it; greska = null }
+        } else {
+            Text(
+                "Uplata samo bilježi koliko si odvojio za cilj; stanje računa se ne mijenja. Ako novac prebacuješ na štedni račun, unesi i prijenos.",
+                style = Tip.oznaka.copy(fontWeight = FontWeight.Normal, lineHeight = 16.sp),
+            )
+        }
         greska?.let { Text(it, color = Neon.Crvena, fontSize = 12.sp) }
         PrimarniGumb(if (jeUplata) "Uplati" else "Povuci", onClick = {
             if (!uOsnovnoj) {
@@ -400,9 +417,196 @@ fun UplataCiljaSheet(
             when {
                 v == null || v <= 0 -> greska = "Unesite iznos."
                 !jeUplata && v > c.ustedjenoCenti -> greska = "Na cilju je samo ${Novac.eur(c.ustedjenoCenti)}."
+                pitaj && izvor == null -> greska = "Odaberite odakle je novac."
+                pitaj -> { onUplataSIzvorom!!(v, izvor!!); onZatvori() }
                 else -> { onPotvrdi(if (jeUplata) v else -v); onZatvori() }
             }
         }, ikona = "check")
+        val povijest = uplate.filter { it.ciljId == c.id }
+        if (povijest.isNotEmpty()) PovijestUplataCilja(povijest, izvori) { uredujem = it }
+    }
+    uredujem?.let { u ->
+        UrediUplatuDijalog(
+            u, izvori, { iznos, dan -> onUrediUplatu(u, iznos, dan); uredujem = null }, { onObrisiUplatu(u); uredujem = null },
+            odredista, { onPrebaciUplatu(u, it); uredujem = null },
+        ) { uredujem = null }
+    }
+}
+
+/** Pitanje kod uplate na cilj: je li novac s tekućeg računa i dira li aktualni ciklus. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun IzvorUplate(tekuci: String, izvor: String?, onIzvor: (String) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        OznakaPolja("Odakle je novac?")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            hr.smartbudget.app.ui.NeonChip("$tekuci · iz ciklusa", izvor == BudgetRepository.IZVOR_CIKLUS, { onIzvor(BudgetRepository.IZVOR_CIKLUS) }, boja = Neon.Narancasta)
+            hr.smartbudget.app.ui.NeonChip("$tekuci · sa štednje računa", izvor == BudgetRepository.IZVOR_STEDNJA_RACUNA, { onIzvor(BudgetRepository.IZVOR_STEDNJA_RACUNA) }, boja = Neon.Cijan)
+            hr.smartbudget.app.ui.NeonChip("Nije s računa", izvor == BudgetRepository.IZVOR_EVIDENCIJA, { onIzvor(BudgetRepository.IZVOR_EVIDENCIJA) }, boja = Neon.TekstSiv)
+        }
+        Text(
+            when (izvor) {
+                BudgetRepository.IZVOR_CIKLUS -> "Umanjuje dostupni iznos aktualnog ciklusa i stanje računa $tekuci (prijenos na štednju, ne broji se kao trošak)."
+                BudgetRepository.IZVOR_STEDNJA_RACUNA -> "Umanjuje ukupno stanje računa $tekuci, ali ne i dostupni iznos aktualnog ciklusa (novac koji je već bio ušteđen na računu)."
+                BudgetRepository.IZVOR_EVIDENCIJA -> "Samo se bilježi na cilju (npr. gotovina ili drugi račun); stanje računa se ne mijenja."
+                else -> "Ako je s tekućeg računa, odaberite dira li aktualni ciklus ili samo ušteđeni novac na računu."
+            },
+            style = Tip.oznaka.copy(fontWeight = FontWeight.Normal, lineHeight = 16.sp),
+        )
+    }
+}
+
+private fun iznosUplate(u: UplataCilja): String =
+    if (u.valuta == null) Novac.predznak(u.iznosCenti)
+    else (if (u.iznosCenti >= 0) "+" else "") + hr.smartbudget.app.domain.Valute.iznos(u.iznosCenti, hr.smartbudget.app.domain.Valute.po(u.valuta))
+
+private fun opisIzvora(u: UplataCilja, izvori: Map<Long, String>): String =
+    u.grupaId?.let { izvori[it] } ?: when {
+        u.grupaId != null -> "upisano automatski"
+        u.iznosCenti < 0 -> "povlačenje · samo evidencija"
+        else -> "samo evidencija"
+    }
+
+/** Kamo se može prebaciti iznos obrisane uplate; [valuta] je kod valute odredišta ili "*" (cilj prima svaku valutu). */
+data class OdredisteUplate(val kljuc: String, val naziv: String, val valuta: String)
+
+/** Brisanje uplate: samo obrisati (iznos nestaje) ili obrisati i iznos prebaciti na drugi cilj, račun ili novčanik. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BrisanjeUplateDijalog(
+    u: UplataCilja, vezana: Boolean, odredista: List<OdredisteUplate>,
+    onObrisi: () -> Unit, onPrebaci: (String) -> Unit, onZatvori: () -> Unit,
+) {
+    var prebaci by remember { mutableStateOf(false) }
+    var kamo by remember { mutableStateOf<String?>(null) }
+    var greska by remember { mutableStateOf<String?>(null) }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onZatvori,
+        containerColor = Neon.Sheet,
+        title = { Text("Obrisati uplatu?", color = Neon.Tekst) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("${HrDatum.puni(LocalDate.ofEpochDay(u.epochDan))} · ${iznosUplate(u)}", color = Neon.Tekst, fontWeight = FontWeight.Bold)
+                Segmenti(listOf("Samo obriši", "Prebaci na…"), if (prebaci) 1 else 0, { prebaci = it == 1; greska = null }, boje = listOf(Neon.Crvena, Neon.Cijan))
+                if (!prebaci) {
+                    Text(
+                        "Unos se briše kao da nikad nije upisan i iznos se više nigdje ne vidi" +
+                            (if (vezana) "; briše se i odljev s računa, pa se stanje računa vraća." else "."),
+                        style = Tip.oznaka.copy(fontWeight = FontWeight.Normal, lineHeight = 16.sp),
+                    )
+                } else if (odredista.isEmpty()) {
+                    Text("Nema drugog cilja, računa ili novčanika u ovoj valuti.", color = Neon.Jantar, fontSize = 13.sp)
+                } else {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        odredista.forEach { o -> hr.smartbudget.app.ui.NeonChip(o.naziv, kamo == o.kljuc, { kamo = o.kljuc; greska = null }, boja = Neon.Cijan) }
+                    }
+                    Text(
+                        when {
+                            kamo == null -> "Odaberite kamo ide iznos. Ondje će se prikazati kao nova stavka."
+                            kamo!!.startsWith("c:") -> "Uplata se seli na odabrani cilj (s istim datumom)."
+                            kamo!!.startsWith("r:") -> "Iznos se upisuje kao priljev na račun (prijenos, ne broji se kao prihod)."
+                            kamo!!.startsWith("s:") -> "Iznos se vraća na štednju tekućeg računa (ne mijenja aktualni ciklus)."
+                            else -> "Iznos se dodaje u novčanik."
+                        },
+                        style = Tip.oznaka.copy(fontWeight = FontWeight.Normal, lineHeight = 16.sp),
+                    )
+                }
+                greska?.let { Text(it, color = Neon.Crvena, fontSize = 12.sp) }
+            }
+        },
+        confirmButton = {
+            TextButton({
+                if (!prebaci) onObrisi()
+                else kamo?.let(onPrebaci) ?: run { greska = "Odaberite kamo ide iznos." }
+            }) { Text(if (prebaci) "Obriši i prebaci" else "Obriši", color = if (prebaci) Neon.Cijan else Neon.Crvena, fontWeight = FontWeight.Bold) }
+        },
+        dismissButton = { TextButton(onZatvori) { Text("Odustani", color = Neon.TekstSiv) } },
+    )
+}
+
+/** Povijest uplata na cilj po danima (najnoviji prvi); dodir otvara uređivanje ili brisanje. */
+@Composable
+fun PovijestUplataCilja(povijest: List<UplataCilja>, izvori: Map<Long, String>, onOdabir: (UplataCilja) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        OznakaPolja("Povijest uplata · dodirnite za uređivanje ili brisanje")
+        povijest.sortedWith(compareByDescending<UplataCilja> { it.epochDan }.thenByDescending { it.id }).groupBy { it.epochDan }.forEach { (dan, lista) ->
+            val zbroj = lista.filter { it.valuta == null }.sumOf { it.iznosCenti }
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(HrDatum.sDanom(LocalDate.ofEpochDay(dan)), style = Tip.oznaka, color = Neon.TekstSvijetliSiv, modifier = Modifier.weight(1f))
+                if (lista.size > 1 && zbroj != 0L) Text(Novac.predznak(zbroj), style = Tip.oznaka, color = Neon.TekstSiv)
+            }
+            lista.forEach { u ->
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Neon.Ispuna)
+                        .clickable(onClickLabel = "Uredi uplatu") { onOdabir(u) }.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(if (u.iznosCenti >= 0) "Uplata" + (u.valuta?.let { " · $it" } ?: "") else "Povlačenje" + (u.valuta?.let { " · $it" } ?: ""), style = Tip.tijelo.copy(fontSize = 14.sp))
+                        Text(opisIzvora(u, izvori), style = Tip.oznaka.copy(fontWeight = FontWeight.Normal, fontSize = 12.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Text(iznosUplate(u), style = Tip.iznos.copy(fontSize = 15.sp), color = if (u.iznosCenti >= 0) Neon.Zelena else Neon.Jantar)
+                }
+            }
+        }
+    }
+}
+
+/** Ispravak iznosa i datuma uplate na cilj, ili brisanje. */
+@Composable
+fun UrediUplatuDijalog(
+    u: UplataCilja, izvori: Map<Long, String>, onSpremi: (Long, Long) -> Unit, onObrisi: () -> Unit,
+    odredista: List<OdredisteUplate>, onPrebaci: (String) -> Unit, onZatvori: () -> Unit,
+) {
+    val valuta = u.valuta?.let { hr.smartbudget.app.domain.Valute.po(it) }
+    var iznos by remember {
+        mutableStateOf(if (valuta == null) Novac.broj(kotlin.math.abs(u.iznosCenti)) else hr.smartbudget.app.domain.Valute.iznosBezOznake(kotlin.math.abs(u.iznosCenti), valuta.decimale))
+    }
+    var dan by remember { mutableStateOf(LocalDate.ofEpochDay(u.epochDan)) }
+    var biramDan by remember { mutableStateOf(false) }
+    var brisem by remember { mutableStateOf(false) }
+    var greska by remember { mutableStateOf<String?>(null) }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onZatvori,
+        containerColor = Neon.Sheet,
+        title = { Text(if (u.iznosCenti >= 0) "Uplata na cilj" else "Povlačenje s cilja", color = Neon.Tekst) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(opisIzvora(u, izvori).replaceFirstChar { it.uppercase() }, color = Neon.TekstSvijetliSiv, fontSize = 13.sp)
+                OznakaPolja("Iznos (${u.valuta ?: Novac.simbol})")
+                NeonPolje(
+                    iznos, { iznos = it; greska = null }, Modifier.fillMaxWidth(), placeholder = "0,00", uCentima = true,
+                    decimale = valuta?.decimale ?: 2,
+                )
+                GumbPolja("calendar", "Datum ${HrDatum.puni(dan)}", Modifier.fillMaxWidth()) { biramDan = true }
+                if (u.grupaId != null && izvori[u.grupaId] != null) {
+                    Text("Ispravak se prenosi i na unos na računu.", style = Tip.oznaka.copy(fontWeight = FontWeight.Normal, fontSize = 12.sp))
+                }
+                greska?.let { Text(it, color = Neon.Crvena, fontSize = 12.sp) }
+            }
+        },
+        confirmButton = {
+            TextButton({
+                val j = if (valuta == null) Novac.parsiraj(iznos) else hr.smartbudget.app.domain.Valute.parsiraj(iznos, valuta)
+                if (j == null || j <= 0) greska = "Unesite iznos."
+                else onSpremi(if (u.iznosCenti >= 0) j else -j, dan.toEpochDay())
+            }) { Text("Spremi", color = Neon.Zelena, fontWeight = FontWeight.Bold) }
+        },
+        dismissButton = {
+            Row {
+                TextButton({ brisem = true }) { Text("Obriši", color = Neon.Crvena) }
+                TextButton(onZatvori) { Text("Odustani", color = Neon.TekstSiv) }
+            }
+        },
+    )
+    if (biramDan) BiracDatumaDijalog(dan, { dan = it; greska = null }) { biramDan = false }
+    if (brisem) {
+        val osnovnaKod = osnovnaValuta().kod
+        BrisanjeUplateDijalog(
+            u, vezana = u.grupaId != null && izvori[u.grupaId] != null,
+            odredista = odredista.filter { it.kljuc != "c:${u.ciljId}" && (it.valuta == "*" || it.valuta == (u.valuta ?: osnovnaKod)) },
+            onObrisi = { brisem = false; onObrisi() }, onPrebaci = { brisem = false; onPrebaci(it) },
+        ) { brisem = false }
     }
 }
 
@@ -417,8 +621,12 @@ fun CiljSheet(
     onObrisi: (CiljStednje) -> Unit,
     onZatvori: () -> Unit,
     onObrisiUplatu: (UplataCilja) -> Unit = {},
+    izvori: Map<Long, String> = emptyMap(),
+    onUrediUplatu: (UplataCilja, Long, Long) -> Unit = { _, _, _ -> },
+    odredista: List<OdredisteUplate> = emptyList(),
+    onPrebaciUplatu: (UplataCilja, String) -> Unit = { _, _ -> },
 ) {
-    var brisemUplatu by remember { mutableStateOf<UplataCilja?>(null) }
+    var uredujemUplatu by remember { mutableStateOf<UplataCilja?>(null) }
     var naziv by remember { mutableStateOf(postojeci?.naziv ?: "") }
     var cilj by remember { mutableStateOf(postojeci?.ciljCenti?.let { Novac.broj(it) } ?: "") }
     var ustedjeno by remember { mutableStateOf(postojeci?.ustedjenoCenti?.let { if (it == 0L) "" else Novac.broj(it) } ?: "") }
@@ -494,39 +702,20 @@ fun CiljSheet(
             }
         }, ikona = "check")
         val povijest = uplate.filter { it.ciljId == postojeci?.id }
-        if (povijest.isNotEmpty()) {
-            Column {
-                OznakaPolja("Povijest uplata · pogrešan unos obrišite ikonom")
-                povijest.forEachIndexed { i, u ->
-                    if (i > 0) HorizontalDivider(color = Neon.RubSlab)
-                    Row(Modifier.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(HrDatum.puni(LocalDate.ofEpochDay(u.epochDan)), style = Tip.tijelo.copy(fontSize = 14.sp), modifier = Modifier.weight(1f))
-                        Text(
-                            if (u.valuta == null) Novac.predznak(u.iznosCenti)
-                            else (if (u.iznosCenti >= 0) "+" else "") + hr.smartbudget.app.domain.Valute.iznos(u.iznosCenti, hr.smartbudget.app.domain.Valute.po(u.valuta)),
-                            style = Tip.iznos.copy(fontSize = 14.sp), color = if (u.iznosCenti >= 0) Neon.Zelena else Neon.Jantar,
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        KruzniGumb("trash", "Obriši unos", { brisemUplatu = u }, velicina = 34.dp, boja = Neon.Crvena)
-                    }
-                }
-            }
-        }
+        if (povijest.isNotEmpty()) PovijestUplataCilja(povijest, izvori) { uredujemUplatu = it }
         if (postojeci != null) GumbBrisanja("Obriši cilj") { potvrda = true }
     }
-    brisemUplatu?.let { u ->
-        val iznosTekst = if (u.valuta == null) Novac.predznak(u.iznosCenti)
-        else (if (u.iznosCenti >= 0) "+" else "") + hr.smartbudget.app.domain.Valute.iznos(u.iznosCenti, hr.smartbudget.app.domain.Valute.po(u.valuta))
-        PotvrdaBrisanja(
-            "Obrisati unos?",
-            "${HrDatum.puni(LocalDate.ofEpochDay(u.epochDan))} · $iznosTekst\nUnos se uklanja iz cilja kao da nikad nije upisan.",
-            { brisemUplatu = null },
-        ) {
-            onObrisiUplatu(u)
-            // Polje "Već ušteđeno" prati brisanje, da ga spremanje cilja ne vrati
-            if (u.valuta == null) ustedjeno = ((Novac.parsiraj(ustedjeno) ?: 0L) - u.iznosCenti).coerceAtLeast(0).let { if (it == 0L) "" else Novac.broj(it) }
-            brisemUplatu = null
+    uredujemUplatu?.let { u ->
+        // Polje "Već ušteđeno" prati ispravke, da ga spremanje cilja ne vrati
+        fun uskladi(razlika: Long) {
+            if (u.valuta == null) ustedjeno = ((Novac.parsiraj(ustedjeno) ?: 0L) + razlika).coerceAtLeast(0).let { if (it == 0L) "" else Novac.broj(it) }
         }
+        UrediUplatuDijalog(
+            u, izvori,
+            { iznos, dan -> onUrediUplatu(u, iznos, dan); uskladi(iznos - u.iznosCenti); uredujemUplatu = null },
+            { onObrisiUplatu(u); uskladi(-u.iznosCenti); uredujemUplatu = null },
+            odredista, { onPrebaciUplatu(u, it); uskladi(-u.iznosCenti); uredujemUplatu = null },
+        ) { uredujemUplatu = null }
     }
     if (biramRok) {
         val st = rememberDatePickerState(initialSelectedDateMillis = (rok ?: LocalDate.now().plusMonths(6)).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli())

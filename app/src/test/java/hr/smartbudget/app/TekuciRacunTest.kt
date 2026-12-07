@@ -97,4 +97,25 @@ class TekuciRacunTest {
         assertEquals("tekuci", r.first())
         assertEquals(stari, r.drop(1))
     }
+
+    @Test
+    fun djelomicnoOslobadanjeCuvaPovijest() {
+        // 1000 € rezervirano u 1000, 300 € oslobođeno u 5000: ostaje 700 € s istim datumom nastanka
+        val rez = listOf(
+            Rezervacija(id = 1, iznosCenti = 70_000, kreiranMillis = 1_000),
+            Rezervacija(id = 2, iznosCenti = 30_000, kreiranMillis = 1_000, oslobodenoMillis = 5_000),
+        )
+        assertEquals(100_000L, TekuciRacun.rezervirano(rez, 4_000))
+        assertEquals(70_000L, TekuciRacun.rezervirano(rez, 6_000))
+        assertEquals(70_000L, TekuciRacun.rezervirano(rez))
+    }
+
+    @Test
+    fun buduciUnosiSeNeBrojeUStanjeSada() {
+        val r = Racun(id = 1, naziv = "Tekući račun", bojaHex = "#000", ikonaNaziv = "bank", tekuci = true, sidroCenti = 329_000, sidroMillis = 1_000)
+        val dobit = Transakcija(tip = TipTransakcije.PRIHOD, iznosCenti = 10_896, datumVrijeme = 9_000, kategorijaId = 1, opis = "Dobit", nacinPlacanja = "Tekući račun")
+        val kupnja = hr.smartbudget.app.data.PromjenaTekuceg(id = 1, racunId = 1, iznosCenti = -1_589_104, opis = "Ulaganje: zapis", datumMillis = 999)
+        val s = TekuciRacun.stanjeTekuceg(listOf(r), listOf(dobit), emptyList(), listOf(kupnja), sada = 5_000)!!
+        assertEquals(329_000L, s.stanje)
+    }
 }

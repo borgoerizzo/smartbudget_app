@@ -55,9 +55,16 @@ object TekuciRacun {
     fun rezervirano(rez: List<Rezervacija>, uMillis: Long = Long.MAX_VALUE): Long =
         rez.filter { it.kreiranMillis <= uMillis && (it.oslobodenoMillis == null || it.oslobodenoMillis > uMillis) }.sumOf { it.iznosCenti }
 
-    fun stanjeTekuceg(racuni: List<Racun>, tx: List<Transakcija>, rez: List<Rezervacija>, promjene: List<PromjenaTekuceg> = emptyList()): StanjeTekuceg? {
+    /**
+     * Stanje tekućeg računa u trenutku [sada]. Unosi s datumom u budućnosti (npr. dobit zapisa upisana na dan
+     * kupnje koji tek dolazi) još nisu na računu, pa se ne broje dok taj dan ne dođe.
+     */
+    fun stanjeTekuceg(
+        racuni: List<Racun>, tx: List<Transakcija>, rez: List<Rezervacija>, promjene: List<PromjenaTekuceg> = emptyList(),
+        sada: Long = System.currentTimeMillis(),
+    ): StanjeTekuceg? {
         val r = racuni.firstOrNull { it.tekuci } ?: return null
-        return StanjeTekuceg(r, stanje(r, sUnosimaStednje(tx, promjene, racuni)), rezervirano(rez), rez, promjene.filter { it.racunId == r.id })
+        return StanjeTekuceg(r, stanje(r, sUnosimaStednje(tx, promjene, racuni), sada), rezervirano(rez), rez, promjene.filter { it.racunId == r.id })
     }
 
     /**

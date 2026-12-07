@@ -239,7 +239,7 @@ class BackupManager private constructor(private val context: Context) {
     companion object {
         const val ZADRZI = 10
         /** 2: ručni rasponi ciklusa; 3: računi, ciljevi, prijenosi i podjele; 4: uplate na ciljeve; 5: novčanici u valutama; 6: prijenosi na štednju; 7: veza štednje na prijenos; 8: postavke aplikacije; 9: ulaganja; 10: ručno uneseni zapisi i obveznice; 11: upis dobiti zapisa (stariji formati se i dalje mogu vratiti). */
-        private const val VERZIJA_FORMATA = 13
+        private const val VERZIJA_FORMATA = 14
 
         @Volatile private var instance: BackupManager? = null
         fun get(context: Context): BackupManager = instance ?: synchronized(this) {
@@ -317,7 +317,7 @@ class BackupManager private constructor(private val context: Context) {
                 }
             }))
             put("promjeneTekuceg", JSONArray(k.promjeneTekuceg.map {
-                JSONObject().apply { put("id", it.id); put("racunId", it.racunId); put("iznosCenti", it.iznosCenti); put("opis", it.opis); put("datumMillis", it.datumMillis) }
+                JSONObject().apply { put("id", it.id); put("racunId", it.racunId); put("iznosCenti", it.iznosCenti); put("opis", it.opis); put("datumMillis", it.datumMillis); put("grupaId", it.grupaId ?: JSONObject.NULL) }
             }))
             put("prilagodbeCiklusa", JSONArray(k.prilagodbe.map {
                 JSONObject().apply { put("sidro", it.sidro); put("pocetakEpochDan", it.pocetakEpochDan) }
@@ -394,7 +394,8 @@ class BackupManager private constructor(private val context: Context) {
                     PromjenaPozicije(it.getLong("id"), it.getLong("pozicijaId"), it.getLong("kolicinaMikro"), it.getLong("epochDan"), it.dugiIliNull("ulozenoCenti"), it.optString("napomena"))
                 },
                 promjeneTekuceg = (o.optJSONArray("promjeneTekuceg") ?: JSONArray()).mapiraj {
-                    PromjenaTekuceg(it.getLong("id"), it.getLong("racunId"), it.getLong("iznosCenti"), it.optString("opis"), it.getLong("datumMillis"))
+                    PromjenaTekuceg(it.getLong("id"), it.getLong("racunId"), it.getLong("iznosCenti"), it.optString("opis"), it.getLong("datumMillis"),
+                        if (it.isNull("grupaId")) null else it.optLong("grupaId"))
                 },
                 rezervacije = (o.optJSONArray("rezervacije") ?: JSONArray()).mapiraj {
                     Rezervacija(it.getLong("id"), it.getLong("iznosCenti"), it.optString("napomena"), it.getLong("kreiranMillis"), it.dugiIliNull("oslobodenoMillis"))

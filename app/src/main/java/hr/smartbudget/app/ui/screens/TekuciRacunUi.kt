@@ -80,7 +80,8 @@ fun TekuciRacunKartica(
     racuni: List<Racun>,
     onSpremiStanje: (Racun, Long) -> Unit,
     onSpremiRezervaciju: (Rezervacija) -> Unit,
-    onOslobodi: (Rezervacija) -> Unit,
+    /** Oslobađa rezervaciju: cijelu ili samo zadani iznos (centi). */
+    onOslobodi: (Rezervacija, Long) -> Unit,
     onObrisiRezervaciju: (Rezervacija) -> Unit,
     onPostaviTekuci: (Racun) -> Unit,
     onSpremiPotrosnju: (PromjenaTekuceg) -> Unit = {},
@@ -94,6 +95,7 @@ fun TekuciRacunKartica(
     var novaRezervacija by remember { mutableStateOf(false) }
     var biramRacun by remember { mutableStateOf(false) }
     var oslobodjeneOtvorene by remember { mutableStateOf(false) }
+    var oslobadam by remember { mutableStateOf<Rezervacija?>(null) }
 
     Kartica(sjaj = if (s?.zadireURezervu == true) Neon.Crvena else Neon.Cijan, razmak = 12.dp) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -140,7 +142,7 @@ fun TekuciRacunKartica(
                 Text("Iznos koji je na računu za nešto određeno i ne smije se trošiti. Kad stanje padne ispod rezerviranog, zaslon postaje crven.", style = Tip.malo.copy(fontSize = 12.sp))
             }
             s.aktivne.forEach { r ->
-                RedRezervacije(r, aktivna = true, onClick = { rezervacija = r }, onOslobodi = { onOslobodi(r) })
+                RedRezervacije(r, aktivna = true, onClick = { rezervacija = r }, onOslobodi = { oslobadam = r })
             }
             TonalniGumb("Rezerviraj iznos", { novaRezervacija = true }, Modifier.fillMaxWidth(), ikona = "lock", boja = Neon.Jantar, visina = 44.dp)
             val oslobodjene = s.rezervacije.filter { !it.aktivna }
@@ -167,10 +169,11 @@ fun TekuciRacunKartica(
     rezervacija?.let { r ->
         RezervacijaDijalog(
             r, { onSpremiRezervaciju(it); rezervacija = null },
-            if (r.aktivna) ({ onOslobodi(r); rezervacija = null }) else null,
+            if (r.aktivna) ({ oslobadam = r; rezervacija = null }) else null,
             { onObrisiRezervaciju(r); rezervacija = null },
         ) { rezervacija = null }
     }
+    oslobadam?.let { r -> OslobodiDijalog(r, { onOslobodi(r, it); oslobadam = null }) { oslobadam = null } }
     if (biramRacun) {
         AlertDialog(
             onDismissRequest = { biramRacun = false },
@@ -227,6 +230,53 @@ private fun RedRezervacije(r: Rezervacija, aktivna: Boolean, onClick: () -> Unit
         }
         if (aktivna) TextButton(onOslobodi) { Text("Oslobodi", color = Neon.Zelena, fontWeight = FontWeight.Bold) }
     }
+}
+
+/** Oslobađanje rezervacije: cijeli iznos ili samo dio (ostatak ostaje rezerviran). */
+@Composable
+private fun OslobodiDijalog(r: Rezervacija, onOslobodi: (Long) -> Unit, onZatvori: () -> Unit) {
+    var dio by remember { mutableStateOf(false) }
+    var iznos by remember { mutableStateOf("") }
+    var greska by remember { mutableStateOf<String?>(null) }
+    AlertDialog(
+        onDismissRequest = onZatvori,
+        containerColor = Neon.Sheet,
+        title = { Text("Oslobodi rezervaciju", color = Neon.Tekst) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "Rezervirano: ${Novac.eur(r.iznosCenti)}" + (r.napomena.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""),
+                    color = Neon.TekstSvijetliSiv, fontSize = 13.sp,
+                )
+                Segmenti(listOf("Sve", "Dio iznosa"), if (dio) 1 else 0, { dio = it == 1; greska = null }, boje = listOf(Neon.Zelena, Neon.Jantar))
+                if (dio) {
+                    OznakaPolja("Koliko osloboditi (${Novac.simbol})")
+                    NeonPolje(iznos, { iznos = it; greska = null }, Modifier.fillMaxWidth(), placeholder = "0,00", uCentima = true)
+                    val c = Novac.parsiraj(iznos)
+                    if (c != null && c in 1 until r.iznosCenti) {
+                        Text("Ostaje rezervirano ${Novac.eur(r.iznosCenti - c)}.", style = Tip.oznaka.copy(fontWeight = FontWeight.Normal))
+                    }
+                } else {
+                    Text("Cijeli iznos postaje slobodan za trošenje.", style = Tip.oznaka.copy(fontWeight = FontWeight.Normal))
+                }
+                greska?.let { Text(it, color = Neon.Crvena, fontSize = 12.sp) }
+            }
+        },
+        confirmButton = {
+            TextButton({
+                if (!dio) onOslobodi(r.iznosCenti)
+                else {
+                    val c = Novac.parsiraj(iznos)
+                    when {
+                        c == null || c <= 0 -> greska = "Unesite iznos."
+                        c > r.iznosCenti -> greska = "Najviše ${Novac.eur(r.iznosCenti)}."
+                        else -> onOslobodi(c)
+                    }
+                }
+            }) { Text("Oslobodi", color = Neon.Zelena, fontWeight = FontWeight.Bold) }
+        },
+        dismissButton = { TextButton(onZatvori) { Text("Odustani", color = Neon.TekstSiv) } },
+    )
 }
 
 /** Crveno upozorenje: stanje tekućeg računa je ispod rezerviranog iznosa. */

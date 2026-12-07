@@ -299,8 +299,19 @@ class BudgetViewModel(app: Application) : AndroidViewModel(app) {
     fun spremiRezervaciju(r: hr.smartbudget.app.data.Rezervacija) = repo.opseg.launch {
         repo.spremiRezervaciju(r); _poruke.tryEmit(if (r.id == 0L) "Rezervirano ${Novac.eur(r.iznosCenti)}" else "Rezervacija spremljena")
     }
-    fun oslobodiRezervaciju(r: hr.smartbudget.app.data.Rezervacija) = repo.opseg.launch {
-        repo.spremiRezervaciju(r.copy(oslobodenoMillis = System.currentTimeMillis())); _poruke.tryEmit("Oslobođeno ${Novac.eur(r.iznosCenti)}")
+    fun oslobodiRezervaciju(r: hr.smartbudget.app.data.Rezervacija, iznosCenti: Long) = repo.opseg.launch {
+        repo.oslobodiRezervaciju(r, iznosCenti)
+        _poruke.tryEmit("Oslobođeno ${Novac.eur(minOf(iznosCenti, r.iznosCenti))}" + if (iznosCenti < r.iznosCenti) ", rezervirano ostaje ${Novac.eur(r.iznosCenti - iznosCenti)}" else "")
+    }
+    /** Ulaganje plaćeno s tekućeg računa (npr. trezorski zapis): skida iznos sa stanja tekućeg računa. */
+    fun skiniSTekuceg(iznosCenti: Long, opis: String, epochDan: Long) = repo.opseg.launch {
+        // Novac s računa odlazi kad se ulaganje plati (sada), ne na (budući) dan namire.
+        val danas = java.time.LocalDate.now()
+        val dan = java.time.LocalDate.ofEpochDay(epochDan)
+        val millis = if (!dan.isBefore(danas)) System.currentTimeMillis()
+        else dan.atTime(12, 0).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        repo.skiniSTekuceg(iznosCenti, opis, millis)
+        _poruke.tryEmit("S tekućeg računa skinuto ${Novac.eur(iznosCenti)}")
     }
     fun obrisiRezervaciju(r: hr.smartbudget.app.data.Rezervacija) = repo.opseg.launch { repo.obrisiRezervaciju(r); _poruke.tryEmit("Rezervacija obrisana") }
 
@@ -428,7 +439,7 @@ class BudgetViewModel(app: Application) : AndroidViewModel(app) {
     fun obrisiPromjenuPozicije(p: hr.smartbudget.app.data.PromjenaPozicije) = repo.opseg.launch { repo.obrisiPromjenuPozicije(p) }
 
     /** Podsjetnici na rok ulaganja i upis dospjelih dobiti (pri otvaranju aplikacije i nakon promjene roka). */
-    fun provjeriRokove() = repo.opseg.launch { runCatching { repo.provjeriRokove() }; runCatching { repo.upisiDospjeleDobiti() } }
+    fun provjeriRokove() = repo.opseg.launch { runCatching { repo.provjeriRokove() }; runCatching { repo.upisiDospjeleDobiti() }; runCatching { repo.popraviBuduceKupnje() } }
 
     /** Novi ili uređeni trezorski zapis / obveznica (s upisom dobiti prema izboru). */
     fun spremiZapis(p: hr.smartbudget.app.data.Pozicija, ulozenoCenti: Long, kupljenoEpochDan: Long) = repo.opseg.launch {
@@ -659,6 +670,36 @@ class BudgetViewModel(app: Application) : AndroidViewModel(app) {
         repo.uplatiNaCilj(c, iznosCenti)
         _poruke.tryEmit(if (iznosCenti >= 0) "Uplaćeno ${Novac.eur(iznosCenti)} na \"${c.naziv}\"" else "Povučeno ${Novac.eur(-iznosCenti)} s \"${c.naziv}\"")
     }
+
+    /** Uplata na cilj s izvorom novca (vidi [hr.smartbudget.app.data.BudgetRepository.IZVOR_CIKLUS]). */
+    fun uplatiNaCiljSIzvorom(c: CiljStednje, iznosCenti: Long, izvor: String) = repo.opseg.launch {
+        repo.uplatiNaCiljSIzvorom(c, iznosCenti, izvor)
+        _poruke.tryEmit(
+            "Uplaćeno ${Novac.eur(iznosCenti)} na \"${c.naziv}\"" + when (izvor) {
+                hr.smartbudget.app.data.BudgetRepository.IZVOR_CIKLUS -> " · iz ciklusa"
+                hr.smartbudget.app.data.BudgetRepository.IZVOR_STEDNJA_RACUNA -> " · sa štednje računa"
+                else -> ""
+            },
+        )
+    }
+
+    fun prebaciUplatuCilja(u: hr.smartbudget.app.data.UplataCilja, odrediste: String) = repo.opseg.launch {
+        repo.prebaciUplatuCilja(u, odrediste); _poruke.tryEmit("Uplata obrisana, iznos prebačen")
+    }
+
+    fun urediUplatuCilja(u: hr.smartbudget.app.data.UplataCilja, iznos: Long, epochDan: Long) = repo.opseg.launch {
+        repo.urediUplatuCilja(u, iznos, epochDan); _poruke.tryEmit("Uplata spremljena")
+    }
+
+    /** Odakle je bila uplata na cilj (po [hr.smartbudget.app.data.UplataCilja.grupaId]): opis izvora za povijest. */
+    val izvoriUplata: StateFlow<Map<Long, String>> = combine(sviUnosi, promjeneTekuceg) { tx, p ->
+        buildMap {
+            tx.filter { it.naStednju && it.grupaId != null }.forEach { t ->
+                put(t.grupaId!!, if (t.tip == hr.smartbudget.app.data.TipTransakcije.TROSAK) "s računa ${t.nacinPlacanja} · ciklus" else "na račun ${t.nacinPlacanja}")
+            }
+            p.filter { it.grupaId != null }.forEach { put(it.grupaId!!, "sa štednje računa") }
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
     fun obrisiCilj(c: CiljStednje) = repo.opseg.launch { repo.obrisiCilj(c); _poruke.tryEmit("Cilj obrisan") }
     fun postaviBrojCiklusa(n: Int) { brojCiklusa.value = n }

@@ -254,6 +254,9 @@ interface UplataDao {
     @Delete
     suspend fun obrisi(u: UplataCilja)
 
+    @androidx.room.Update
+    suspend fun azuriraj(u: UplataCilja)
+
     @Query("DELETE FROM uplate_cilja WHERE ciljId = :ciljId")
     suspend fun obrisiZaCilj(ciljId: Long)
 

@@ -324,9 +324,15 @@ fun PozicijaSheet(
     onSpremiZapis: ((Pozicija, Long, Long) -> Unit)? = null,
     /** Uređivanje kupnje ili prodaje. */
     onUrediPromjenu: (PromjenaPozicije) -> Unit = {},
+    /** Naziv tekućeg računa; ako je zadan, kod kupnje se pita skida li se iznos s njega. */
+    tekuci: String? = null,
+    /** Kupnja plaćena s tekućeg računa: iznos (centi), opis i dan kupnje. */
+    onSTekuceg: (Long, String, Long) -> Unit = { _, _, _ -> },
     onZatvori: () -> Unit,
 ) {
     val osnovna = osnovnaValuta()
+    // Je li kupnja plaćena s tekućeg računa (tada se iznos skida s njegova stanja)
+    var sTekuceg by remember { mutableStateOf(true) }
     var upit by remember { mutableStateOf("") }
     var rezultati by remember { mutableStateOf<List<Trziste.Pronadeno>>(emptyList()) }
     var trazim by remember { mutableStateOf(false) }
@@ -382,6 +388,7 @@ fun PozicijaSheet(
                     simbol = o, naziv = nazivRucno.trim().ifBlank { nazivZaOznaku(o) }, nominalCenti = nom, dospijeceEpochDan = d.toEpochDay(),
                     dobitKada = dobitKada, dobitNa = if (dobitKada == null) null else dobitNa,
                 )
+                if (tekuci != null && sTekuceg && !urediZapis && zatvori == null) onSTekuceg(ul, "Ulaganje: ${nova.naziv}", kupljeno.toEpochDay())
                 if (onSpremiZapis != null) onSpremiZapis(nova, ul, kupljeno.toEpochDay())
                 else onDodaj(nova, PromjenaPozicije(pozicijaId = 0, kolicinaMikro = 1_000_000, epochDan = kupljeno.toEpochDay(), ulozenoCenti = ul))
                 zatvori?.let {
@@ -428,6 +435,7 @@ fun PozicijaSheet(
                 dobitKada = dobitKada, onDobitKada = { dobitKada = it; greska = null },
                 dobitNa = dobitNa, onDobitNa = { dobitNa = it; greska = null }, odredista = odredista,
                 natpisSpremi = if (urediZapis) "Spremi zapis" else "Dodaj zapis",
+                dodatno = { if (tekuci != null && !urediZapis && !reinvest) PlacenoSTekuceg(tekuci, sTekuceg) { sTekuceg = it } },
             ) { spremiRucni(if (reinvest) s else null) }
         } else if (s == null) {
             val o = odabrano
@@ -625,9 +633,13 @@ fun PozicijaSheet(
             }
             if (kupnja) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OznakaPolja("Plaćeno ukupno (${osnovna.kod}, opcionalno, za izračun dobiti)")
-                    NeonPolje(placeno, { placeno = it }, Modifier.fillMaxWidth(), placeholder = "0,00", uCentima = true)
+                    OznakaPolja(
+                        if (tekuci != null && sTekuceg) "Plaćeno ukupno (${osnovna.kod})"
+                        else "Plaćeno ukupno (${osnovna.kod}, opcionalno, za izračun dobiti)",
+                    )
+                    NeonPolje(placeno, { placeno = it; greska = null }, Modifier.fillMaxWidth(), placeholder = "0,00", uCentima = true)
                 }
+                if (tekuci != null) PlacenoSTekuceg(tekuci, sTekuceg) { sTekuceg = it; greska = null }
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     OznakaPolja("Dobiveno od prodaje (${osnovna.kod})")
@@ -654,7 +666,12 @@ fun PozicijaSheet(
                     when {
                         kol == null || kol <= 0 -> greska = "Unesite količinu (najviše 6 decimala)."
                         s != null && !kupnja && kol > s.kolicinaMikro -> greska = "Imate samo ${Portfelj.kolicina(s.kolicinaMikro)} kom."
+                        kupnja && tekuci != null && sTekuceg && (Novac.parsiraj(placeno) ?: 0) <= 0 ->
+                            greska = "Unesite plaćeni iznos (skida se s tekućeg računa) ili odaberite \"Ne\"."
                         else -> {
+                            if (kupnja && tekuci != null && sTekuceg) {
+                                onSTekuceg(Novac.parsiraj(placeno)!!, "Ulaganje: ${s?.pozicija?.naziv ?: odabrano!!.naziv}", LocalDate.now().toEpochDay())
+                            }
                             val promjena = PromjenaPozicije(
                                 pozicijaId = s?.pozicija?.id ?: 0, kolicinaMikro = if (kupnja) kol else -kol,
                                 epochDan = LocalDate.now().toEpochDay(),
@@ -976,6 +993,7 @@ private fun RucniUnosForma(
     dobitNa: String? = null, onDobitNa: (String?) -> Unit = {},
     odredista: List<Pair<String, String>> = emptyList(),
     natpisSpremi: String = "Dodaj zapis",
+    dodatno: @Composable () -> Unit = {},
     onSpremi: () -> Unit,
 ) {
     val osnovna = osnovnaValuta()
@@ -1018,6 +1036,7 @@ private fun RucniUnosForma(
     if (ul != null && nom != null && nom > ul && odredista.isNotEmpty()) {
         DobitZapisa(nom - ul, dobitKada, onDobitKada, dobitNa, onDobitNa, odredista)
     }
+    dodatno()
     greska?.let { Text(it, color = Neon.Crvena, fontSize = 12.sp) }
     PrimarniGumb(natpisSpremi, onClick = onSpremi, ikona = "check")
     Text(
@@ -1026,6 +1045,20 @@ private fun RucniUnosForma(
     )
 }
 
+
+/** Pitanje kod kupnje ulaganja: je li plaćeno s tekućeg računa (tada se iznos skida s njegova stanja). */
+@Composable
+private fun PlacenoSTekuceg(tekuci: String, da: Boolean, onDa: (Boolean) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        OznakaPolja("Skida li se iznos s računa $tekuci?")
+        Segmenti(listOf("Da, skini s računa", "Ne"), if (da) 0 else 1, { onDa(it == 0) }, boje = listOf(Neon.Narancasta, Neon.TekstSiv))
+        Text(
+            if (da) "Iznos se oduzima od stanja tekućeg računa (kao potrošnja sa štednje računa). Dostupni iznos u ciklusu se ne mijenja."
+            else "Samo se bilježi ulaganje (npr. plaćeno s drugog računa ili kod brokera); stanje tekućeg računa se ne mijenja.",
+            style = Tip.oznaka.copy(fontWeight = FontWeight.Normal, fontSize = 11.sp, lineHeight = 15.sp),
+        )
+    }
+}
 
 /**
  * Kamo ide novac od prodaje ili isplate: na odabrani račun (kao prijenos sa štednje, vraća stanje

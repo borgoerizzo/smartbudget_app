@@ -312,14 +312,112 @@ class BudgetRepository private constructor(val context: Context) {
      * Briše pogrešno unesenu uplatu (ili povlačenje) s cilja. Uplata u osnovnoj valuti
      * mijenja i ušteđeni iznos cilja; strane valute se računaju iz samih uplata.
      */
-    suspend fun obrisiUplatuCilja(u: UplataCilja) = db.withTransaction {
-        if (u.valuta == null) {
-            db.ciljevi().sve().firstOrNull { it.id == u.ciljId }?.let { c ->
-                db.ciljevi().spremi(c.copy(ustedjenoCenti = (c.ustedjenoCenti - u.iznosCenti).coerceAtLeast(0)))
+    suspend fun obrisiUplatuCilja(u: UplataCilja) {
+        db.withTransaction {
+            if (u.valuta == null) {
+                db.ciljevi().sve().firstOrNull { it.id == u.ciljId }?.let { c ->
+                    db.ciljevi().spremi(c.copy(ustedjenoCenti = (c.ustedjenoCenti - u.iznosCenti).coerceAtLeast(0)))
+                }
+            }
+            db.uplate().obrisi(u)
+            // Uplata s računa: briše se i odljev s računa (prijenos u ciklusu ili potrošnja sa štednje računa)
+            u.grupaId?.let { g ->
+                if (tDao.uGrupi(g).any { it.naStednju }) tDao.obrisiGrupu(g)
+                db.promjeneTekuceg().sve().filter { it.grupaId == g }.forEach { db.promjeneTekuceg().obrisi(it) }
             }
         }
-        db.uplate().obrisi(u)
-    }.also { BackupManager.get(context).nakonPromjene() }
+        promjena()
+    }
+
+    /**
+     * Briše uplatu s cilja, ali iznos prebacuje na [odrediste]: "c:id" drugi cilj (uplata se seli s istim datumom),
+     * "r:naziv" račun (priljev kao prijenos, ne broji se kao prihod), "s:" štednja tekućeg računa (mimo ciklusa)
+     * ili "n:id" novčanik. Vezani odljev s računa ostaje, jer je novac stvarno otišao s računa.
+     */
+    suspend fun prebaciUplatuCilja(u: UplataCilja, odrediste: String) {
+        val sada = System.currentTimeMillis()
+        val danas = LocalDate.now().toEpochDay()
+        db.withTransaction {
+            val ciljevi = db.ciljevi().sve().associateBy { it.id }
+            val izvor = ciljevi[u.ciljId]
+            if (u.valuta == null && izvor != null) db.ciljevi().spremi(izvor.copy(ustedjenoCenti = (izvor.ustedjenoCenti - u.iznosCenti).coerceAtLeast(0)))
+            val opis = "Prebačeno s cilja: ${izvor?.naziv ?: ""}"
+            when {
+                odrediste.startsWith("c:") -> {
+                    val cilj = ciljevi[odrediste.removePrefix("c:").toLongOrNull()] ?: return@withTransaction
+                    if (u.valuta == null) db.ciljevi().spremi(cilj.copy(ustedjenoCenti = (cilj.ustedjenoCenti + u.iznosCenti).coerceAtLeast(0)))
+                    db.uplate().azuriraj(u.copy(ciljId = cilj.id))
+                    return@withTransaction
+                }
+                odrediste.startsWith("r:") -> tDao.spremi(
+                    Transakcija(
+                        tip = if (u.iznosCenti >= 0) TipTransakcije.PRIHOD else TipTransakcije.TROSAK, iznosCenti = kotlin.math.abs(u.iznosCenti), datumVrijeme = sada,
+                        kategorijaId = kategorijaPrijenosa(), opis = opis, nacinPlacanja = odrediste.removePrefix("r:"), jePrijenos = true, grupaId = sada,
+                    ),
+                )
+                odrediste.startsWith("s:") -> {
+                    val r = db.racuni().sve().firstOrNull { it.tekuci } ?: return@withTransaction
+                    db.promjeneTekuceg().spremi(PromjenaTekuceg(racunId = r.id, iznosCenti = u.iznosCenti, opis = opis, datumMillis = sada))
+                }
+                odrediste.startsWith("n:") -> {
+                    val n = db.novcanici().sve().firstOrNull { it.id == odrediste.removePrefix("n:").toLongOrNull() } ?: return@withTransaction
+                    db.novcanici().umetniPromjenu(PromjenaNovcanika(novcanikId = n.id, jedinice = u.iznosCenti, epochDan = danas, napomena = opis))
+                }
+                else -> return@withTransaction
+            }
+            db.uplate().obrisi(u)
+        }
+        promjena()
+    }
+
+    /**
+     * Ispravak uplate na cilj: novi iznos i dan. Mijenja se i ušteđeno na cilju te vezani odljev s računa
+     * (prijenos u ciklusu ili potrošnja sa štednje računa), da sve ostane usklađeno.
+     */
+    suspend fun urediUplatuCilja(u: UplataCilja, iznos: Long, epochDan: Long) {
+        val zona = ZoneId.systemDefault()
+        fun naDan(millis: Long): Long {
+            val staro = Instant.ofEpochMilli(millis).atZone(zona)
+            return LocalDate.ofEpochDay(epochDan).atTime(staro.toLocalTime()).atZone(zona).toInstant().toEpochMilli()
+        }
+        db.withTransaction {
+            if (u.valuta == null) {
+                db.ciljevi().sve().firstOrNull { it.id == u.ciljId }?.let { c ->
+                    db.ciljevi().spremi(c.copy(ustedjenoCenti = (c.ustedjenoCenti + iznos - u.iznosCenti).coerceAtLeast(0)))
+                }
+            }
+            db.uplate().azuriraj(u.copy(iznosCenti = iznos, epochDan = epochDan))
+            u.grupaId?.let { g ->
+                tDao.uGrupi(g).filter { it.naStednju }.forEach { t -> tDao.spremi(t.copy(iznosCenti = kotlin.math.abs(iznos), datumVrijeme = naDan(t.datumVrijeme))) }
+                db.promjeneTekuceg().sve().filter { it.grupaId == g }.forEach { p ->
+                    db.promjeneTekuceg().spremi(p.copy(iznosCenti = -iznos, datumMillis = naDan(p.datumMillis)))
+                }
+            }
+        }
+        promjena()
+    }
+
+    /**
+     * Uplata na cilj s izvorom novca: [IZVOR_CIKLUS] = s tekućeg računa iz aktualnog ciklusa (prijenos na štednju),
+     * [IZVOR_STEDNJA_RACUNA] = s tekućeg računa mimo ciklusa (umanjuje samo stanje računa), inače samo evidencija.
+     */
+    suspend fun uplatiNaCiljSIzvorom(c: CiljStednje, iznosCenti: Long, izvor: String) {
+        val tekuci = db.racuni().sve().firstOrNull { it.tekuci }
+        when {
+            tekuci == null || izvor == IZVOR_EVIDENCIJA -> uplatiNaCilj(c, iznosCenti)
+            izvor == IZVOR_CIKLUS -> prijenosNaStednju(tekuci.naziv, iznosCenti, System.currentTimeMillis(), "Uplata na cilj: ${c.naziv}", c, null, 0)
+            else -> {
+                val sada = System.currentTimeMillis()
+                db.withTransaction {
+                    val cilj = db.ciljevi().sve().firstOrNull { it.id == c.id } ?: return@withTransaction
+                    db.ciljevi().spremi(cilj.copy(ustedjenoCenti = cilj.ustedjenoCenti + iznosCenti))
+                    db.uplate().umetni(UplataCilja(ciljId = c.id, iznosCenti = iznosCenti, epochDan = LocalDate.now().toEpochDay(), grupaId = sada))
+                    db.promjeneTekuceg().spremi(PromjenaTekuceg(racunId = tekuci.id, iznosCenti = -iznosCenti, opis = "Cilj štednje: ${c.naziv}", datumMillis = sada, grupaId = sada))
+                }
+                promjena()
+            }
+        }
+    }
 
     /** Uplata ili povlačenje na cilj u stranoj valuti / kriptovaluti (iznos u najmanjim jedinicama te valute). */
     suspend fun uplatiNaCiljUValuti(c: CiljStednje, jedinice: Long, valuta: String) =
@@ -594,11 +692,61 @@ class BudgetRepository private constructor(val context: Context) {
         promjena()
     }
 
-    suspend fun spremiPromjenuTekuceg(p: PromjenaTekuceg) { db.promjeneTekuceg().spremi(p); promjena() }
-    suspend fun obrisiPromjenuTekuceg(p: PromjenaTekuceg) { db.promjeneTekuceg().obrisi(p); promjena() }
+    suspend fun spremiPromjenuTekuceg(p: PromjenaTekuceg) {
+        val g = p.grupaId
+        val vezana = g?.let { db.uplate().sve().firstOrNull { it.grupaId == g } }
+        if (vezana != null) {
+            // Uplata na cilj sa štednje računa: ispravak se prenosi i na cilj
+            urediUplatuCilja(vezana, -p.iznosCenti, Instant.ofEpochMilli(p.datumMillis).atZone(ZoneId.systemDefault()).toLocalDate().toEpochDay())
+            db.promjeneTekuceg().spremi(p); promjena(); return
+        }
+        db.promjeneTekuceg().spremi(p); promjena()
+    }
+    suspend fun obrisiPromjenuTekuceg(p: PromjenaTekuceg) {
+        val g = p.grupaId
+        val vezana = g?.let { db.uplate().sve().firstOrNull { it.grupaId == g } }
+        if (vezana != null) obrisiUplatuCilja(vezana) // briše i ovu promjenu
+        else { db.promjeneTekuceg().obrisi(p); promjena() }
+    }
 
     suspend fun spremiRezervaciju(r: Rezervacija) { db.rezervacije().spremi(r); promjena() }
     suspend fun obrisiRezervaciju(r: Rezervacija) { db.rezervacije().obrisi(r); promjena() }
+
+    /**
+     * Oslobađa [iznosCenti] rezervacije. Djelomično: rezervacija ostaje s ostatkom, a oslobođeni dio
+     * zapisuje se kao zasebna oslobođena stavka s istim datumom nastanka (povijest ostaje točna).
+     */
+    suspend fun oslobodiRezervaciju(r: Rezervacija, iznosCenti: Long, sadaMillis: Long = System.currentTimeMillis()) {
+        db.withTransaction {
+            if (iznosCenti >= r.iznosCenti) db.rezervacije().spremi(r.copy(oslobodenoMillis = sadaMillis))
+            else {
+                db.rezervacije().spremi(r.copy(iznosCenti = r.iznosCenti - iznosCenti))
+                db.rezervacije().spremi(Rezervacija(iznosCenti = iznosCenti, napomena = r.napomena, kreiranMillis = r.kreiranMillis, oslobodenoMillis = sadaMillis))
+            }
+        }
+        promjena()
+    }
+
+    /**
+     * Popravak (3.404): kupnja ulaganja skinuta s tekućeg upisivala se na budući dan namire. Takav unos
+     * premješta se na trenutak prije unesenog stanja računa (koje ga već sadrži), a bez unesenog stanja na sada.
+     */
+    suspend fun popraviBuduceKupnje(sada: Long = System.currentTimeMillis()) {
+        val racuni = db.racuni().sve()
+        var bilo = false
+        db.promjeneTekuceg().sve().filter { it.opis.startsWith("Ulaganje: ") && it.datumMillis > sada }.forEach { p ->
+            val sidro = racuni.firstOrNull { it.id == p.racunId }?.sidroMillis
+            db.promjeneTekuceg().spremi(p.copy(datumMillis = sidro?.let { it - 1 } ?: sada)); bilo = true
+        }
+        if (bilo) promjena()
+    }
+
+    /** Ulaganje plaćeno s tekućeg računa: umanjuje stanje računa, ali ne i iznos dostupan u ciklusu. */
+    suspend fun skiniSTekuceg(iznosCenti: Long, opis: String, datumMillis: Long) {
+        val r = db.racuni().sve().firstOrNull { it.tekuci } ?: return
+        db.promjeneTekuceg().spremi(PromjenaTekuceg(racunId = r.id, iznosCenti = -iznosCenti, opis = opis, datumMillis = datumMillis))
+        promjena()
+    }
 
     /**
      * Stvara transakcije za sve dospjele ponavljajuće unose (i propuštene mjesece).
@@ -647,6 +795,11 @@ class BudgetRepository private constructor(val context: Context) {
     companion object {
         /** Oznaka (ikonaNaziv) skrivene kategorije prijenosa. */
         const val KATEGORIJA_PRIJENOSA = "__prijenos"
+
+        /** Izvor novca uplate na cilj: tekući račun iz aktualnog ciklusa, tekući račun mimo ciklusa, samo evidencija. */
+        const val IZVOR_CIKLUS = "ciklus"
+        const val IZVOR_STEDNJA_RACUNA = "stednja"
+        const val IZVOR_EVIDENCIJA = "evidencija"
 
         /** Kategorija prihoda za upisanu dobit trezorskih zapisa i obveznica. */
         const val KATEGORIJA_PRINOSA = "Prinos od ulaganja"

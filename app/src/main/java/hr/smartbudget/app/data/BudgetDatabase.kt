@@ -13,7 +13,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         PrilagodbaCiklusa::class, Racun::class, CiljStednje::class, UplataCilja::class, Novcanik::class, PromjenaNovcanika::class,
         Pozicija::class, PromjenaPozicije::class, Rezervacija::class, PromjenaTekuceg::class,
     ],
-    version = 14,
+    version = 15,
     exportSchema = true,
 )
 abstract class BudgetDatabase : RoomDatabase() {
@@ -50,7 +50,7 @@ abstract class BudgetDatabase : RoomDatabase() {
         fun get(context: Context): BudgetDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, BudgetDatabase::class.java, "smartbudget.db")
                 .addCallback(Pocetni)
-                .addMigrations(MIGRACIJA_1_2, MIGRACIJA_2_3, MIGRACIJA_3_4, MIGRACIJA_4_5, MIGRACIJA_5_6, MIGRACIJA_6_7, MIGRACIJA_7_8, MIGRACIJA_8_9, MIGRACIJA_9_10, MIGRACIJA_10_11, MIGRACIJA_11_12, MIGRACIJA_12_13, MIGRACIJA_13_14)
+                .addMigrations(MIGRACIJA_1_2, MIGRACIJA_2_3, MIGRACIJA_3_4, MIGRACIJA_4_5, MIGRACIJA_5_6, MIGRACIJA_6_7, MIGRACIJA_7_8, MIGRACIJA_8_9, MIGRACIJA_9_10, MIGRACIJA_10_11, MIGRACIJA_11_12, MIGRACIJA_12_13, MIGRACIJA_13_14, MIGRACIJA_14_15)
                 .build()
                 .also { instance = it }
         }
@@ -227,6 +227,13 @@ abstract class BudgetDatabase : RoomDatabase() {
                 "CREATE TABLE IF NOT EXISTS `promjene_tekuceg` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `racunId` INTEGER NOT NULL, " +
                     "`iznosCenti` INTEGER NOT NULL, `opis` TEXT NOT NULL, `datumMillis` INTEGER NOT NULL)",
             )
+        }
+    }
+
+    /** v15: potrošnja sa štednje računa može biti vezana uz uplatu na cilj štednje. */
+    private object MIGRACIJA_14_15 : Migration(14, 15) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `promjene_tekuceg` ADD COLUMN `grupaId` INTEGER")
         }
     }
 

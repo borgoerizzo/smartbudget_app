@@ -209,6 +209,7 @@ private fun Aplikacija(vm: BudgetViewModel = viewModel()) {
     val stanjaRacuna by vm.stanjaRacuna.collectAsState()
     val ciljevi by vm.ciljevi.collectAsState()
     val uplate by vm.uplate.collectAsState()
+    val izvoriUplata by vm.izvoriUplata.collectAsState()
     val visakProslog by vm.visakProslogCiklusa.collectAsState()
     val novcanici by vm.novcanici.collectAsState()
     val tecajevi by vm.tecajevi.collectAsState()
@@ -227,6 +228,14 @@ private fun Aplikacija(vm: BudgetViewModel = viewModel()) {
     val zadnjiUnosi by vm.zadnjiUnosi.collectAsState()
     val godisnji by vm.godisnji.collectAsState()
     val naziviRacuna = racuni.map { it.naziv }
+    // Kamo se može prebaciti iznos obrisane uplate na cilj
+    val odredistaUplate = run {
+        val osn = hr.smartbudget.app.domain.Novac.kodValute
+        ciljevi.map { hr.smartbudget.app.ui.screens.OdredisteUplate("c:${it.id}", "Cilj: ${it.naziv}", "*") } +
+            (if (tekuci != null) listOf(hr.smartbudget.app.ui.screens.OdredisteUplate("s:", "${tekuci!!.racun.naziv} · štednja računa", osn)) else emptyList()) +
+            naziviRacuna.map { hr.smartbudget.app.ui.screens.OdredisteUplate("r:$it", "$it · ciklus", osn) } +
+            novcanici.map { hr.smartbudget.app.ui.screens.OdredisteUplate("n:${it.novcanik.id}", "Novčanik: ${it.novcanik.naziv}", it.valuta.kod) }
+    }
 
     val (gore, desno) = when (ekran) {
         Ekran.POCETNA -> Neon.Zelena.copy(alpha = .10f) to Color(0x337B2CBF)
@@ -402,7 +411,11 @@ private fun Aplikacija(vm: BudgetViewModel = viewModel()) {
                 else "Brišu se oba dijela prijenosa.",
             { sheet = null },
         ) { vm.obrisiTransakciju(s.t); sheet = null }
-        is Sheet.Cilj -> CiljSheet(s.c, uplate, vm::spremiCilj, vm::obrisiCilj, { sheet = null }, vm::obrisiUplatuCilja)
+        is Sheet.Cilj -> CiljSheet(
+            s.c, uplate, vm::spremiCilj, vm::obrisiCilj, { sheet = null }, vm::obrisiUplatuCilja,
+            izvori = izvoriUplata, onUrediUplatu = vm::urediUplatuCilja,
+            odredista = odredistaUplate, onPrebaciUplatu = vm::prebaciUplatuCilja,
+        )
         is Sheet.NovcanikS -> NovcanikSheet(
             novcanici.firstOrNull { it.novcanik.id == s.id }, tecajevi,
             vm::spremiNovcanik, vm::obrisiNovcanik, vm::dodajPromjenu, vm::obrisiPromjenu,
@@ -418,12 +431,16 @@ private fun Aplikacija(vm: BudgetViewModel = viewModel()) {
                 novcanici.filter { it.valuta.kod == hr.smartbudget.app.domain.Novac.kodValute }.map { "n:${it.novcanik.id}" to "Novčanik: ${it.novcanik.naziv}" },
             onSpremiZapis = vm::spremiZapis,
             onUrediPromjenu = vm::azurirajPromjenuPozicije,
+            tekuci = tekuci?.racun?.naziv, onSTekuceg = vm::skiniSTekuceg,
         ) { sheet = null }
         Sheet.Kalkulator -> KalkulatorValutaSheet(novcanici, ciljevi, tecajevi, vm::osvjeziTecajeve, uplate) { sheet = null }
         is Sheet.UplataCilja -> UplataCiljaSheet(
             s.c, s.uplata, visakProslog, { vm.uplatiNaCilj(s.c, it) }, { sheet = null },
             uplate = uplate, t = tecajevi, onOsvjezi = vm::osvjeziTecajeve,
             onUValuti = { j, v -> vm.uplatiNaCiljUValuti(s.c, j, v) },
+            tekuci = tekuci?.racun?.naziv, onUplataSIzvorom = { iznos, izvor -> vm.uplatiNaCiljSIzvorom(s.c, iznos, izvor) },
+            izvori = izvoriUplata, onUrediUplatu = vm::urediUplatuCilja, onObrisiUplatu = vm::obrisiUplatuCilja,
+            odredista = odredistaUplate, onPrebaciUplatu = vm::prebaciUplatuCilja,
         )
         is Sheet.Pregled -> PregledSheet(
             tip = s.tip,
