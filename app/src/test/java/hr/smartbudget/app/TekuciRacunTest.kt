@@ -118,4 +118,14 @@ class TekuciRacunTest {
         val s = TekuciRacun.stanjeTekuceg(listOf(r), listOf(dobit), emptyList(), listOf(kupnja), sada = 5_000)!!
         assertEquals(329_000L, s.stanje)
     }
+
+    @Test
+    fun uplataNaStednjuRacunaPovecavaStanje() {
+        val r = Racun(id = 1, naziv = "Tekući račun", bojaHex = "#000", ikonaNaziv = "bank", tekuci = true, sidroCenti = 100_000, sidroMillis = 1_000)
+        val uplata = hr.smartbudget.app.data.PromjenaTekuceg(id = 1, racunId = 1, iznosCenti = 50_000, opis = "Povrat poreza", datumMillis = 2_000)
+        val s = TekuciRacun.stanjeTekuceg(listOf(r), emptyList(), emptyList(), listOf(uplata), sada = 5_000)!!
+        assertEquals(150_000L, s.stanje)
+        // Ne ulazi u ciklus: pseudo-unos je prijenos
+        assertTrue(TekuciRacun.sUnosimaStednje(emptyList(), listOf(uplata), listOf(r)).all { it.jePrijenos })
+    }
 }

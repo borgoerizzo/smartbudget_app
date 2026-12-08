@@ -292,7 +292,13 @@ class BudgetViewModel(app: Application) : AndroidViewModel(app) {
     }
     fun spremiPromjenuTekuceg(p: hr.smartbudget.app.data.PromjenaTekuceg) = repo.opseg.launch {
         repo.spremiPromjenuTekuceg(p)
-        _poruke.tryEmit(if (p.id == 0L) "Potrošeno sa štednje računa: ${Novac.eur(-p.iznosCenti)}" else "Spremljeno")
+        _poruke.tryEmit(
+            when {
+                p.id != 0L -> "Spremljeno"
+                p.iznosCenti > 0 -> "Uplaćeno na štednju računa: ${Novac.eur(p.iznosCenti)}"
+                else -> "Potrošeno sa štednje računa: ${Novac.eur(-p.iznosCenti)}"
+            },
+        )
     }
     fun obrisiPromjenuTekuceg(p: hr.smartbudget.app.data.PromjenaTekuceg) = repo.opseg.launch { repo.obrisiPromjenuTekuceg(p); _poruke.tryEmit("Obrisano") }
     fun postaviTekuci(r: Racun) = repo.opseg.launch { repo.postaviTekuci(r); _poruke.tryEmit("${r.naziv} je tekući račun") }
