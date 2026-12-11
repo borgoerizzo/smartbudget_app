@@ -689,6 +689,11 @@ class BudgetViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
+    fun uplatiNaCiljUValutiSIzvorom(c: CiljStednje, jedinice: Long, valuta: hr.smartbudget.app.domain.Valuta, skidaCenti: Long, izvor: String) = repo.opseg.launch {
+        repo.uplatiNaCiljUValutiSIzvorom(c, jedinice, valuta.kod, skidaCenti, izvor)
+        _poruke.tryEmit("Uplaćeno ${hr.smartbudget.app.domain.Valute.iznos(jedinice, valuta)} na \"${c.naziv}\" · s računa ${Novac.eur(skidaCenti)}")
+    }
+
     fun prebaciUplatuCilja(u: hr.smartbudget.app.data.UplataCilja, odrediste: String) = repo.opseg.launch {
         repo.prebaciUplatuCilja(u, odrediste); _poruke.tryEmit("Uplata obrisana, iznos prebačen")
     }

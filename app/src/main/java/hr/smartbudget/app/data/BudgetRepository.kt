@@ -353,6 +353,8 @@ class BudgetRepository private constructor(val context: Context) {
                     Transakcija(
                         tip = if (u.iznosCenti >= 0) TipTransakcije.PRIHOD else TipTransakcije.TROSAK, iznosCenti = kotlin.math.abs(u.iznosCenti), datumVrijeme = sada,
                         kategorijaId = kategorijaPrijenosa(), opis = opis, nacinPlacanja = odrediste.removePrefix("r:"), jePrijenos = true, grupaId = sada,
+                        // Novac sa štednje na račun: kao povlačenje s cilja, mijenja stanje ciklusa (ne broji se kao prihod)
+                        naStednju = true,
                     ),
                 )
                 odrediste.startsWith("s:") -> {
@@ -388,11 +390,37 @@ class BudgetRepository private constructor(val context: Context) {
             }
             db.uplate().azuriraj(u.copy(iznosCenti = iznos, epochDan = epochDan))
             u.grupaId?.let { g ->
-                tDao.uGrupi(g).filter { it.naStednju }.forEach { t -> tDao.spremi(t.copy(iznosCenti = kotlin.math.abs(iznos), datumVrijeme = naDan(t.datumVrijeme))) }
+                // Strana valuta: iznos na računu mijenja se razmjerno (isti tečaj kao kod uplate)
+                fun naRacunu(stari: Long): Long =
+                    if (u.valuta == null || u.iznosCenti == 0L) kotlin.math.abs(iznos)
+                    else java.math.BigDecimal.valueOf(kotlin.math.abs(stari)).multiply(java.math.BigDecimal.valueOf(kotlin.math.abs(iznos)))
+                        .divide(java.math.BigDecimal.valueOf(kotlin.math.abs(u.iznosCenti)), 0, java.math.RoundingMode.HALF_UP).toLong()
+                tDao.uGrupi(g).filter { it.naStednju }.forEach { t -> tDao.spremi(t.copy(iznosCenti = naRacunu(t.iznosCenti), datumVrijeme = naDan(t.datumVrijeme))) }
                 db.promjeneTekuceg().sve().filter { it.grupaId == g }.forEach { p ->
-                    db.promjeneTekuceg().spremi(p.copy(iznosCenti = -iznos, datumMillis = naDan(p.datumMillis)))
+                    db.promjeneTekuceg().spremi(p.copy(iznosCenti = (if (iznos >= 0) -1 else 1) * naRacunu(p.iznosCenti), datumMillis = naDan(p.datumMillis)))
                 }
             }
+        }
+        promjena()
+    }
+
+    /**
+     * Kupnja strane valute za cilj: na cilj ide [jedinice] u [valuta], a s tekućeg računa se skida [skidaCenti]
+     * u osnovnoj valuti, iz aktualnog ciklusa ([IZVOR_CIKLUS]) ili sa štednje računa ([IZVOR_STEDNJA_RACUNA]).
+     */
+    suspend fun uplatiNaCiljUValutiSIzvorom(c: CiljStednje, jedinice: Long, valuta: String, skidaCenti: Long, izvor: String) {
+        val tekuci = db.racuni().sve().firstOrNull { it.tekuci }
+        if (tekuci == null || izvor == IZVOR_EVIDENCIJA) { uplatiNaCiljUValuti(c, jedinice, valuta); promjena(); return }
+        val sada = System.currentTimeMillis()
+        val opis = "Uplata na cilj: ${c.naziv} (${hr.smartbudget.app.domain.Valute.iznos(jedinice, hr.smartbudget.app.domain.Valute.po(valuta))})"
+        db.withTransaction {
+            db.uplate().umetni(UplataCilja(ciljId = c.id, iznosCenti = jedinice, epochDan = LocalDate.now().toEpochDay(), valuta = valuta, grupaId = sada))
+            if (izvor == IZVOR_CIKLUS) tDao.spremi(
+                Transakcija(
+                    tip = TipTransakcije.TROSAK, iznosCenti = skidaCenti, datumVrijeme = sada, kategorijaId = kategorijaPrijenosa(), opis = opis,
+                    nacinPlacanja = tekuci.naziv, jePrijenos = true, grupaId = sada, naStednju = true,
+                ),
+            ) else db.promjeneTekuceg().spremi(PromjenaTekuceg(racunId = tekuci.id, iznosCenti = -skidaCenti, opis = opis, datumMillis = sada, grupaId = sada))
         }
         promjena()
     }
@@ -695,6 +723,11 @@ class BudgetRepository private constructor(val context: Context) {
     suspend fun spremiPromjenuTekuceg(p: PromjenaTekuceg) {
         val g = p.grupaId
         val vezana = g?.let { db.uplate().sve().firstOrNull { it.grupaId == g } }
+        if (vezana != null && vezana.valuta != null) {
+            // Kupnja strane valute: mijenja se samo iznos skinut s računa (npr. provizija), na cilju ostaje iznos u valuti
+            db.uplate().azuriraj(vezana.copy(epochDan = Instant.ofEpochMilli(p.datumMillis).atZone(ZoneId.systemDefault()).toLocalDate().toEpochDay()))
+            db.promjeneTekuceg().spremi(p); promjena(); return
+        }
         if (vezana != null) {
             // Uplata na cilj sa štednje računa: ispravak se prenosi i na cilj
             urediUplatuCilja(vezana, -p.iznosCenti, Instant.ofEpochMilli(p.datumMillis).atZone(ZoneId.systemDefault()).toLocalDate().toEpochDay())
@@ -737,6 +770,11 @@ class BudgetRepository private constructor(val context: Context) {
         db.promjeneTekuceg().sve().filter { it.opis.startsWith("Ulaganje: ") && it.datumMillis > sada }.forEach { p ->
             val sidro = racuni.firstOrNull { it.id == p.racunId }?.sidroMillis
             db.promjeneTekuceg().spremi(p.copy(datumMillis = sidro?.let { it - 1 } ?: sada)); bilo = true
+        }
+        // Popravak (3.500): iznos obrisane uplate prebačen na račun nije bio označen kao novac sa štednje,
+        // pa nije mijenjao stanje ciklusa.
+        tDao.sve().filter { it.jePrijenos && !it.naStednju && it.opis.startsWith("Prebačeno s cilja: ") }.forEach {
+            tDao.spremi(it.copy(naStednju = true)); bilo = true
         }
         if (bilo) promjena()
     }

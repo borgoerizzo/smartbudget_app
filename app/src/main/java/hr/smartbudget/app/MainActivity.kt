@@ -414,7 +414,7 @@ private fun Aplikacija(vm: BudgetViewModel = viewModel()) {
         is Sheet.Cilj -> CiljSheet(
             s.c, uplate, vm::spremiCilj, vm::obrisiCilj, { sheet = null }, vm::obrisiUplatuCilja,
             izvori = izvoriUplata, onUrediUplatu = vm::urediUplatuCilja,
-            odredista = odredistaUplate, onPrebaciUplatu = vm::prebaciUplatuCilja,
+            odredista = odredistaUplate, onPrebaciUplatu = vm::prebaciUplatuCilja, t = tecajevi,
         )
         is Sheet.NovcanikS -> NovcanikSheet(
             novcanici.firstOrNull { it.novcanik.id == s.id }, tecajevi,
@@ -441,6 +441,7 @@ private fun Aplikacija(vm: BudgetViewModel = viewModel()) {
             tekuci = tekuci?.racun?.naziv, onUplataSIzvorom = { iznos, izvor -> vm.uplatiNaCiljSIzvorom(s.c, iznos, izvor) },
             izvori = izvoriUplata, onUrediUplatu = vm::urediUplatuCilja, onObrisiUplatu = vm::obrisiUplatuCilja,
             odredista = odredistaUplate, onPrebaciUplatu = vm::prebaciUplatuCilja,
+            onUValutiSIzvorom = { j, v, eur, izvor -> vm.uplatiNaCiljUValutiSIzvorom(s.c, j, v, eur, izvor) },
         )
         is Sheet.Pregled -> PregledSheet(
             tip = s.tip,

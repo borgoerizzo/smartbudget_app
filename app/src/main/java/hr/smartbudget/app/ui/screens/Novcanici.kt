@@ -348,10 +348,16 @@ fun NovcanikSheet(
                                 val dodatno = listOfNotNull(p.napomena.takeIf { it.isNotBlank() }, p.ulozenoCenti?.let { "plaćeno ${Novac.eur(it)}" })
                                 if (dodatno.isNotEmpty()) Text(dodatno.joinToString(" · "), style = Tip.oznaka.copy(fontWeight = FontWeight.Normal), maxLines = 1)
                             }
-                            Text(
-                                (if (p.jedinice >= 0) "+" else "") + Valute.iznos(p.jedinice, s.valuta),
-                                style = Tip.iznos.copy(fontSize = 14.sp), color = if (p.jedinice >= 0) Neon.Zelena else Neon.Jantar,
-                            )
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text(
+                                    (if (p.jedinice >= 0) "+" else "") + Valute.iznos(p.jedinice, s.valuta),
+                                    style = Tip.iznos.copy(fontSize = 14.sp), color = if (p.jedinice >= 0) Neon.Zelena else Neon.Jantar,
+                                )
+                                // Strana valuta: vrijednost u osnovnoj valuti na dan pregleda
+                                if (s.valuta.kod != osnovna.kod) t.pretvori(p.jedinice, s.valuta, osnovna)?.let {
+                                    Text("≈ ${Valute.iznos(it, osnovna)} danas", style = Tip.oznaka.copy(fontWeight = FontWeight.Normal, fontSize = 11.sp))
+                                }
+                            }
                         }
                     }
                     if (s.promjene.size > 15) Text("i još ${s.promjene.size - 15} starijih", style = Tip.oznaka.copy(fontWeight = FontWeight.Normal))

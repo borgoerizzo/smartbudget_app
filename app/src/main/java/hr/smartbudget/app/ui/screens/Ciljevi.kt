@@ -160,7 +160,10 @@ private fun StavkaCilja(c: CiljStednje, ust: UstedjenoCilja, t: hr.smartbudget.a
             ) {
                 Text("U valutama", style = Tip.oznaka)
                 Text(
-                    ust.valute.entries.joinToString(" · ") { (k, j) -> hr.smartbudget.app.domain.Valute.iznos(j, hr.smartbudget.app.domain.Valute.po(k)) },
+                    ust.valute.entries.joinToString(" · ") { (k, j) ->
+                        val v = hr.smartbudget.app.domain.Valute.po(k)
+                        hr.smartbudget.app.domain.Valute.iznos(j, v) + (uOsnovnuValutu(j, v, t)?.let { " (≈ ${hr.smartbudget.app.domain.Valute.iznos(it, osnovnaValuta())})" } ?: "")
+                    },
                     style = Tip.tijelo.copy(fontSize = 13.sp), modifier = Modifier.weight(1f), maxLines = 2,
                 )
             }
@@ -318,9 +321,14 @@ fun UplataCiljaSheet(
     onObrisiUplatu: (UplataCilja) -> Unit = {},
     odredista: List<OdredisteUplate> = emptyList(),
     onPrebaciUplatu: (UplataCilja, String) -> Unit = { _, _ -> },
+    /** Uplata u stranoj valuti s izvorom: jedinice valute, valuta, koliko se skida s računa (centi), izvor. */
+    onUValutiSIzvorom: ((Long, hr.smartbudget.app.domain.Valuta, Long, String) -> Unit)? = null,
 ) {
     val osnovna = osnovnaValuta()
     var jeUplata by remember { mutableStateOf(uplata) }
+    // Kupoprodaja: koliko se skida s računa u osnovnoj valuti (predlaže se po današnjem tečaju)
+    var skida by remember { mutableStateOf("") }
+    var skidaRucno by remember { mutableStateOf(false) }
     var izvor by remember { mutableStateOf<String?>(null) }
     var uredujem by remember { mutableStateOf<UplataCilja?>(null) }
     var valuta by remember { mutableStateOf(osnovna) }
@@ -344,7 +352,7 @@ fun UplataCiljaSheet(
                 valuta, Modifier.fillMaxWidth(),
                 valute = if (jeUplata) hr.smartbudget.app.domain.Valute.sve.sortedByDescending { it.kod == osnovna.kod }
                 else dostupno.keys.map { hr.smartbudget.app.domain.Valute.po(it) },
-            ) { valuta = it; iznos = ""; greska = null }
+            ) { valuta = it; iznos = ""; skida = ""; skidaRucno = false; greska = null }
         }
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             OznakaPolja(if (jeUplata) "Iznos uplate (${valuta.kod})" else "Iznos povlačenja (${valuta.kod})")
@@ -392,9 +400,33 @@ fun UplataCiljaSheet(
                 }
             }
         }
-        val pitaj = jeUplata && uOsnovnoj && tekuci != null && onUplataSIzvorom != null
+        val pitaj = jeUplata && tekuci != null && onUplataSIzvorom != null && (uOsnovnoj || onUValutiSIzvorom != null)
+        val sRacuna = pitaj && (izvor == BudgetRepository.IZVOR_CIKLUS || izvor == BudgetRepository.IZVOR_STEDNJA_RACUNA)
         if (pitaj) {
             IzvorUplate(tekuci!!, izvor) { izvor = it; greska = null }
+            if (!uOsnovnoj && sRacuna) {
+                val j = hr.smartbudget.app.domain.Valute.parsiraj(iznos, valuta)
+                val pre = j?.let { uOsnovnuValutu(it, valuta, t) }
+                LaunchedEffect(j, pre) {
+                    if (!skidaRucno) skida = pre?.let { Novac.broj(kotlin.math.round(it * 100).toLong()) } ?: ""
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OznakaPolja("Kupnja ${valuta.kod}: skida se s računa ${tekuci} (${osnovna.kod})")
+                    NeonPolje(
+                        skida, { skida = it; skidaRucno = true; greska = null }, Modifier.fillMaxWidth(), placeholder = "0,00", uCentima = true,
+                        stil = TextStyle(fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = Neon.Narancasta, fontFeatureSettings = "tnum"),
+                    )
+                    val tecaj = uOsnovnuValutu(java.math.BigDecimal.TEN.pow(valuta.decimale).toLong(), valuta, t)
+                    Text(
+                        when {
+                            tecaj != null -> "Tečaj danas: 1 ${valuta.kod} = ${hr.smartbudget.app.domain.Valute.iznos(tecaj, osnovna)}. Predloženo po tom tečaju; upišite točan iznos ako se razlikuje (npr. zbog provizije)."
+                            t.ucitava -> "Dohvaćam tečaj…"
+                            else -> "Tečaj nije dostupan; upišite koliko se skida s računa."
+                        },
+                        style = Tip.oznaka.copy(fontWeight = FontWeight.Normal, lineHeight = 16.sp),
+                    )
+                }
+            }
         } else {
             Text(
                 "Uplata samo bilježi koliko si odvojio za cilj; stanje računa se ne mijenja. Ako novac prebacuješ na štedni račun, unesi i prijenos.",
@@ -409,6 +441,12 @@ fun UplataCiljaSheet(
                 when {
                     j == null || j <= 0 -> greska = if (valuta.kripto) "Unesite iznos (najviše 8 decimala)." else "Unesite iznos."
                     !jeUplata && j > ima -> greska = "Na cilju je samo ${hr.smartbudget.app.domain.Valute.iznos(ima, valuta)}."
+                    pitaj && izvor == null -> greska = "Odaberite odakle je novac."
+                    sRacuna -> {
+                        val eur = Novac.parsiraj(skida)
+                        if (eur == null || eur <= 0) greska = "Upišite koliko se skida s računa (${osnovna.kod})."
+                        else { onUValutiSIzvorom!!(j, valuta, eur, izvor!!); onZatvori() }
+                    }
                     else -> { onUValuti(if (jeUplata) j else -j, valuta); onZatvori() }
                 }
                 return@PrimarniGumb
@@ -423,7 +461,7 @@ fun UplataCiljaSheet(
             }
         }, ikona = "check")
         val povijest = uplate.filter { it.ciljId == c.id }
-        if (povijest.isNotEmpty()) PovijestUplataCilja(povijest, izvori) { uredujem = it }
+        if (povijest.isNotEmpty()) PovijestUplataCilja(povijest, izvori, t) { uredujem = it }
     }
     uredujem?.let { u ->
         UrediUplatuDijalog(
@@ -526,7 +564,11 @@ private fun BrisanjeUplateDijalog(
 
 /** Povijest uplata na cilj po danima (najnoviji prvi); dodir otvara uređivanje ili brisanje. */
 @Composable
-fun PovijestUplataCilja(povijest: List<UplataCilja>, izvori: Map<Long, String>, onOdabir: (UplataCilja) -> Unit) {
+fun PovijestUplataCilja(
+    povijest: List<UplataCilja>, izvori: Map<Long, String>,
+    t: hr.smartbudget.app.ui.StanjeTecajeva = hr.smartbudget.app.ui.StanjeTecajeva(),
+    onOdabir: (UplataCilja) -> Unit,
+) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         OznakaPolja("Povijest uplata · dodirnite za uređivanje ili brisanje")
         povijest.sortedWith(compareByDescending<UplataCilja> { it.epochDan }.thenByDescending { it.id }).groupBy { it.epochDan }.forEach { (dan, lista) ->
@@ -545,7 +587,13 @@ fun PovijestUplataCilja(povijest: List<UplataCilja>, izvori: Map<Long, String>, 
                         Text(if (u.iznosCenti >= 0) "Uplata" + (u.valuta?.let { " · $it" } ?: "") else "Povlačenje" + (u.valuta?.let { " · $it" } ?: ""), style = Tip.tijelo.copy(fontSize = 14.sp))
                         Text(opisIzvora(u, izvori), style = Tip.oznaka.copy(fontWeight = FontWeight.Normal, fontSize = 12.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    Text(iznosUplate(u), style = Tip.iznos.copy(fontSize = 15.sp), color = if (u.iznosCenti >= 0) Neon.Zelena else Neon.Jantar)
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(iznosUplate(u), style = Tip.iznos.copy(fontSize = 15.sp), color = if (u.iznosCenti >= 0) Neon.Zelena else Neon.Jantar)
+                        // Strana valuta: vrijednost u osnovnoj valuti na dan pregleda
+                        u.valuta?.let { k -> uOsnovnuValutu(u.iznosCenti, hr.smartbudget.app.domain.Valute.po(k), t) }?.let {
+                            Text("≈ ${hr.smartbudget.app.domain.Valute.iznos(it, osnovnaValuta())} danas", style = Tip.oznaka.copy(fontWeight = FontWeight.Normal, fontSize = 11.sp))
+                        }
+                    }
                 }
             }
         }
@@ -625,6 +673,7 @@ fun CiljSheet(
     onUrediUplatu: (UplataCilja, Long, Long) -> Unit = { _, _, _ -> },
     odredista: List<OdredisteUplate> = emptyList(),
     onPrebaciUplatu: (UplataCilja, String) -> Unit = { _, _ -> },
+    t: hr.smartbudget.app.ui.StanjeTecajeva = hr.smartbudget.app.ui.StanjeTecajeva(),
 ) {
     var uredujemUplatu by remember { mutableStateOf<UplataCilja?>(null) }
     var naziv by remember { mutableStateOf(postojeci?.naziv ?: "") }
@@ -702,7 +751,7 @@ fun CiljSheet(
             }
         }, ikona = "check")
         val povijest = uplate.filter { it.ciljId == postojeci?.id }
-        if (povijest.isNotEmpty()) PovijestUplataCilja(povijest, izvori) { uredujemUplatu = it }
+        if (povijest.isNotEmpty()) PovijestUplataCilja(povijest, izvori, t) { uredujemUplatu = it }
         if (postojeci != null) GumbBrisanja("Obriši cilj") { potvrda = true }
     }
     uredujemUplatu?.let { u ->
