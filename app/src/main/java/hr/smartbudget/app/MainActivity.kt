@@ -325,6 +325,7 @@ private fun Aplikacija(vm: BudgetViewModel = viewModel()) {
                 stednja = { StednjaZasticena { StednjaAnalitikaKartica(ciljevi, uplate, novcanici, tecajevi, vm::osvjeziTecajeve, vrijednostUlaganja) } },
                 imaKripta = novcanici.any { it.valuta.kripto },
                 kripto = { StednjaZasticena { KriptoAnalitikaKartica(novcanici, tecajevi, kriptoPovijest, vm::osvjeziTecajeve, vm::osvjeziKriptoPovijest) } },
+                onRaspon = vm::postaviRasponAnalitike,
                 tekuci = {
                     val tocke by vm.tijekTekuceg.collectAsState()
                     val dana by vm.danaTekuceg.collectAsState()

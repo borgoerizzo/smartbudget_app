@@ -147,6 +147,20 @@ data class AnalitikaStanje(
     val transakcijeRazdoblja: List<TransakcijaSKategorijom> = emptyList(),
     val razdobljeOd: LocalDate = LocalDate.now(),
     val razdobljeDo: LocalDate = LocalDate.now(),
+    /** Odabrani raspon Analitike ([ciklus] je tada cijelo razdoblje, ne nužno jedan ciklus). */
+    val raspon: hr.smartbudget.app.domain.RasponAnalitike = hr.smartbudget.app.domain.RasponAnalitike(),
+) {
+    /** Je li prikazan jedan ciklus (inače 6 mjeseci, godina ili proizvoljan raspon). */
+    val jedanCiklus get() = raspon.vrsta == hr.smartbudget.app.domain.VrstaRaspona.CIKLUS
+}
+
+private data class PodaciAnalitike(
+    val raspon: hr.smartbudget.app.domain.RasponAnalitike,
+    val razdoblje: Ciklus,
+    val prethodno: Ciklus,
+    val tx: List<TransakcijaSKategorijom>,
+    val prije: List<TransakcijaSKategorijom>,
+    val pocetno: Long,
 )
 
 data class BudzetKategorije(
@@ -547,16 +561,33 @@ class BudgetViewModel(app: Application) : AndroidViewModel(app) {
         tDao.promatrajRaspon(ciklusi.first().odMillis(), ciklusi.last().doMillisIskljucivo()).map { ciklusi to it }
     }
 
+    /** Raspon Analitike: ciklus (zadano), 6 mjeseci, godina ili proizvoljan raspon datuma. */
+    private val rasponAnalitike = MutableStateFlow(hr.smartbudget.app.domain.RasponAnalitike())
+    fun postaviRasponAnalitike(r: hr.smartbudget.app.domain.RasponAnalitike) { rasponAnalitike.value = r }
+
+    private val podaciAnalitike = combine(ciklus, rasponAnalitike, cycleManager) { c, r, cm ->
+        val a = hr.smartbudget.app.domain.Razdoblja.raspon(r, c, cm)
+        Triple(r, a, hr.smartbudget.app.domain.Razdoblja.prethodni(r, a, cm))
+    }.flatMapLatest { (r, a, p) ->
+        combine(
+            tDao.promatrajRaspon(a.odMillis(), a.doMillisIskljucivo()),
+            tDao.promatrajRaspon(p.odMillis(), p.doMillisIskljucivo()),
+            tDao.promatrajStanjePrije(a.odMillis()),
+        ) { tx, prije, pocetno -> PodaciAnalitike(r, a, p, tx, prije, pocetno) }
+    }
+
     val analitika: StateFlow<AnalitikaStanje?> = combine(
-        ciklus, transakcijeCiklusa, transakcijePovijesti, stanjePrijeCiklusa, danas,
-    ) { c, tx, (ciklusi, sve), pocetno, d ->
-        val lista = tx.orEmpty()
+        podaciAnalitike, transakcijePovijesti, danas,
+    ) { pa, (ciklusi, sve), d ->
+        val c = pa.razdoblje
+        val pocetno = pa.pocetno
+        val lista = pa.tx
         val dan = c.proteklihDana(d).coerceAtLeast(1)
-        val prethodni = ciklusi.getOrNull(ciklusi.size - 2)
-        val prijeLista = prethodni?.let { p ->
+        // Usporedba do istog dana: prethodni ciklus odnosno jednako dugo razdoblje prije
+        val prijeLista = pa.prethodno.let { p ->
             val doDana = p.pocetak.plusDays(dan.toLong() - 1)
-            sve.filter { val x = it.datum(); x in p && !x.isAfter(doDana) }
-        }.orEmpty()
+            pa.prije.filter { val x = it.datum(); x in p && !x.isAfter(doDana) }
+        }
         val doDanaSada = c.pocetak.plusDays(dan.toLong() - 1)
         val sadaLista = lista.filter { !it.datum().isAfter(doDanaSada) }
         AnalitikaStanje(
@@ -575,6 +606,7 @@ class BudgetViewModel(app: Application) : AndroidViewModel(app) {
             transakcijeRazdoblja = sve,
             razdobljeOd = ciklusi.first().pocetak,
             razdobljeDo = minOf(d, ciklusi.last().kraj),
+            raspon = pa.raspon,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 

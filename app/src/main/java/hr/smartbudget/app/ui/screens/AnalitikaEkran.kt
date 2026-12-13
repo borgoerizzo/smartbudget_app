@@ -97,6 +97,8 @@ fun AnalitikaEkran(
     ulaganja: @Composable () -> Unit = {},
     /** Kretanje stanja tekućeg računa. */
     tekuci: @Composable () -> Unit = {},
+    /** Odabir raspona: ciklus, 6 mjeseci, godina ili proizvoljan raspon datuma. */
+    onRaspon: (hr.smartbudget.app.domain.RasponAnalitike) -> Unit = {},
 ) {
     val appPostavke = hr.smartbudget.app.data.AppPostavke.get(androidx.compose.ui.platform.LocalContext.current)
     val postavke by appPostavke.stanje.collectAsState()
@@ -112,7 +114,7 @@ fun AnalitikaEkran(
                     Text("Analitika", style = Tip.naslovVeliki, modifier = Modifier.weight(1f))
                     GumbRasporeda { uredujem = true }
                 }
-                if (s != null) BiracCiklusa(HrDatum.raspon(s.ciklus), onPrethodni, onSljedeci, onTrenutni, Modifier.fillMaxWidth())
+                if (s != null) BiracRasponaAnalitike(s, onPrethodni, onSljedeci, onTrenutni, onRaspon)
             }
         }
         if (s == null) return@LazyColumn
@@ -124,7 +126,8 @@ fun AnalitikaEkran(
                 "raspodjela" -> item(k.kljuc) { RaspodjelaKartica(s) }
                 "usporedba" -> item(k.kljuc) { UsporedbaKartica(s) }
                 "krozVrijeme" -> item(k.kljuc) { KrozVrijemeKartica(s, onBrojCiklusa, godisnji, onGodina) }
-                "kalendar" -> item(k.kljuc) { KalendarKartica(s) }
+                // Kalendar po danima ima smisla do oko dva mjeseca
+                "kalendar" -> if (s.ciklus.brojDana <= 62) item(k.kljuc) { KalendarKartica(s) }
                 "navike" -> item(k.kljuc) { NavikeKartica(s) }
                 "fiksni" -> item(k.kljuc) { FiksniKartica(s) }
                 "stopa" -> item(k.kljuc) { StednjaKartica(s) }
@@ -143,6 +146,62 @@ fun AnalitikaEkran(
             { r, sk -> appPostavke.postaviRaspored("analitika", r, sk) },
             { appPostavke.vratiZadaniRaspored("analitika") },
         ) { uredujem = false }
+    }
+}
+
+/** Odabir raspona Analitike: ciklus / 6 mjeseci / godina (strelice pomiču za jedan ciklus) ili proizvoljan raspon datuma. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun BiracRasponaAnalitike(
+    s: AnalitikaStanje,
+    onPrethodni: () -> Unit,
+    onSljedeci: () -> Unit,
+    onTrenutni: () -> Unit,
+    onRaspon: (hr.smartbudget.app.domain.RasponAnalitike) -> Unit,
+) {
+    val vrste = hr.smartbudget.app.domain.VrstaRaspona.entries
+    var biram by remember { mutableStateOf(false) }
+    Segmenti(vrste.map { it.naziv }, vrste.indexOf(s.raspon.vrsta), { i ->
+        val v = vrste[i]
+        if (v == hr.smartbudget.app.domain.VrstaRaspona.PROIZVOLJNO) biram = true
+        else onRaspon(hr.smartbudget.app.domain.RasponAnalitike(v))
+    })
+    if (s.raspon.vrsta == hr.smartbudget.app.domain.VrstaRaspona.PROIZVOLJNO) {
+        GumbPolja("calendar", "${HrDatum.puni(s.ciklus.pocetak)} – ${HrDatum.puni(s.ciklus.kraj)} · ${s.ciklus.brojDana} dana", Modifier.fillMaxWidth()) { biram = true }
+    } else {
+        BiracCiklusa(
+            if (s.jedanCiklus) HrDatum.raspon(s.ciklus) else "${HrDatum.puni(s.ciklus.pocetak)} – ${HrDatum.puni(s.ciklus.kraj)}",
+            onPrethodni, onSljedeci, onTrenutni, Modifier.fillMaxWidth(),
+        )
+    }
+    if (biram) {
+        val utc = java.time.ZoneOffset.UTC
+        val st = androidx.compose.material3.rememberDateRangePickerState(
+            initialSelectedStartDateMillis = s.ciklus.pocetak.atStartOfDay(utc).toInstant().toEpochMilli(),
+            initialSelectedEndDateMillis = s.ciklus.kraj.atStartOfDay(utc).toInstant().toEpochMilli(),
+        )
+        androidx.compose.material3.DatePickerDialog(
+            onDismissRequest = { biram = false },
+            confirmButton = {
+                androidx.compose.material3.TextButton({
+                    val od = st.selectedStartDateMillis?.let { java.time.Instant.ofEpochMilli(it).atZone(utc).toLocalDate() }
+                    val doD = st.selectedEndDateMillis?.let { java.time.Instant.ofEpochMilli(it).atZone(utc).toLocalDate() } ?: od
+                    if (od != null) onRaspon(hr.smartbudget.app.domain.RasponAnalitike(hr.smartbudget.app.domain.VrstaRaspona.PROIZVOLJNO, od, doD))
+                    biram = false
+                }) { Text("U redu", color = Neon.Zelena) }
+            },
+            dismissButton = { androidx.compose.material3.TextButton({ biram = false }) { Text("Odustani", color = Neon.TekstSiv) } },
+            colors = androidx.compose.material3.DatePickerDefaults.colors(containerColor = Neon.Sheet),
+        ) {
+            androidx.compose.material3.DateRangePicker(
+                st, Modifier.weight(1f),
+                title = { Text("Odaberite raspon datuma", modifier = Modifier.padding(start = 24.dp, top = 16.dp), color = Neon.Tekst) },
+                colors = androidx.compose.material3.DatePickerDefaults.colors(
+                    containerColor = Neon.Sheet, selectedDayContainerColor = Neon.Zelena, selectedDayContentColor = Neon.NaGumbu,
+                    dayInSelectionRangeContainerColor = Neon.Zelena.copy(alpha = .25f),
+                ),
+            )
+        }
     }
 }
 
@@ -419,8 +478,12 @@ private fun RedakLegende(
 private fun UsporedbaKartica(s: AnalitikaStanje) {
     Kartica(razmak = 16.dp) {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text("Usporedba s prošlim ciklusom", style = Tip.naslovKartice)
-            Text("Do istog dana ciklusa (dan ${s.danUCiklusu})", style = Tip.oznaka.copy(fontWeight = FontWeight.Normal))
+            Text(if (s.jedanCiklus) "Usporedba s prošlim ciklusom" else "Usporedba s prethodnim razdobljem", style = Tip.naslovKartice)
+            Text(
+                if (s.jedanCiklus) "Do istog dana ciklusa (dan ${s.danUCiklusu})"
+                else "Jednako dugo razdoblje neposredno prije, do istog dana (dan ${s.danUCiklusu})",
+                style = Tip.oznaka.copy(fontWeight = FontWeight.Normal),
+            )
         }
         // Jedan redak po stavci (umjesto tri uske pločice u kojima su se postotak i iznosi lomili).
         Column(
