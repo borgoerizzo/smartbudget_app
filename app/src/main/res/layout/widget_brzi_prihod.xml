@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:padding="4dp">
+
+    <ImageView
+        android:id="@+id/brzi_prihod"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@drawable/widget_brzi_plus"
+        android:contentDescription="@string/widget_dodaj_prihod_opis"
+        android:padding="6dp"
+        android:scaleType="centerInside"
+        android:src="@drawable/ic_widget_plus" />
+</FrameLayout>

@@ -7,7 +7,6 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.widget.RemoteViews
-import hr.smartbudget.app.BrziUnosActivity
 import hr.smartbudget.app.MainActivity
 import hr.smartbudget.app.R
 import hr.smartbudget.app.data.AppPostavke
@@ -32,10 +31,10 @@ class StanjeWidget : AppWidgetProvider() {
 
     companion object {
         /** Traži od pokretača da doda widget na početni zaslon; false ako pokretač to ne podržava. */
-        fun zatraziDodavanje(context: Context): Boolean {
+        fun zatraziDodavanje(context: Context, widget: Class<out AppWidgetProvider>): Boolean {
             val manager = AppWidgetManager.getInstance(context)
             if (!manager.isRequestPinAppWidgetSupported) return false
-            return manager.requestPinAppWidget(ComponentName(context, StanjeWidget::class.java), null, null)
+            return manager.requestPinAppWidget(ComponentName(context, widget), null, null)
         }
 
         /** Osvježi sve postavljene widgete (poziva se nakon svake promjene podataka). */
@@ -55,8 +54,8 @@ class StanjeWidget : AppWidgetProvider() {
                 setTextViewText(R.id.widget_ulaz, if (privatnost.sakrijPrihod) "+" + AppPostavke.SKRIVENO else Novac.predznak(s.ciklus.prihodi))
                 setTextViewText(R.id.widget_izlaz, Novac.predznak(-s.ciklus.troskovi))
                 setTextViewText(R.id.widget_ciklus, HrDatum.raspon(s.raspon))
-                setOnClickPendingIntent(R.id.widget_gumb_prihod, brziUnos(context, TipTransakcije.PRIHOD))
-                setOnClickPendingIntent(R.id.widget_gumb_trosak, brziUnos(context, TipTransakcije.TROSAK))
+                setOnClickPendingIntent(R.id.widget_gumb_prihod, brziUnosIntent(context, TipTransakcije.PRIHOD))
+                setOnClickPendingIntent(R.id.widget_gumb_trosak, brziUnosIntent(context, TipTransakcije.TROSAK))
                 setOnClickPendingIntent(
                     R.id.widget_korijen,
                     PendingIntent.getActivity(
@@ -68,14 +67,5 @@ class StanjeWidget : AppWidgetProvider() {
             }
             manager.updateAppWidget(ids, v)
         }
-
-        private fun brziUnos(context: Context, tip: TipTransakcije): PendingIntent = PendingIntent.getActivity(
-            context,
-            1 + tip.ordinal,
-            Intent(context, BrziUnosActivity::class.java)
-                .putExtra(BrziUnosActivity.EXTRA_TIP, tip.name)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
     }
 }

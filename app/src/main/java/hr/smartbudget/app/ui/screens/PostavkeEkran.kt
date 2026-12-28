@@ -1,5 +1,6 @@
 package hr.smartbudget.app.ui.screens
 
+import android.appwidget.AppWidgetProvider
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -24,8 +25,11 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDefaults
 import androidx.compose.material3.DatePickerDialog
@@ -71,6 +75,10 @@ import hr.smartbudget.app.ui.TonalniGumb
 import hr.smartbudget.app.ui.theme.Neon
 import hr.smartbudget.app.ui.theme.Tip
 import hr.smartbudget.app.ui.theme.hexBoja
+import hr.smartbudget.app.widget.BrziPrihodWidget
+import hr.smartbudget.app.widget.BrziTrosakWidget
+import hr.smartbudget.app.widget.BrziUnosWidget
+import hr.smartbudget.app.widget.StanjeMaliWidget
 import hr.smartbudget.app.widget.StanjeWidget
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -280,8 +288,16 @@ fun PostavkeEkran(vm: BudgetViewModel) {
                     nova?.let { AzuriranjeDijalog(it) { nova = null } }
                 }
                 Razdjelnik()
-                RedakPostavke("navGrid", "Widget na početnom zaslonu", "Stanje računa i brzi unos · dodirnite za dodavanje") {
-                    if (!StanjeWidget.zatraziDodavanje(ctx)) vm.poruka("Pokretač ne podržava automatsko dodavanje. Dugo pritisnite početni zaslon → Widgeti → SmartBudget.")
+                run {
+                    var biramWidget by remember { mutableStateOf(false) }
+                    RedakPostavke("navGrid", "Widget na početnom zaslonu", "Stanje računa i brzi unos · dodirnite za odabir") { biramWidget = true }
+                    if (biramWidget) BiracWidgetaDijalog(
+                        onOdabir = { widget ->
+                            biramWidget = false
+                            if (!StanjeWidget.zatraziDodavanje(ctx, widget)) vm.poruka("Pokretač ne podržava automatsko dodavanje. Dugo pritisnite početni zaslon → Widgeti → SmartBudget.")
+                        },
+                        onZatvori = { biramWidget = false },
+                    )
                 }
                 Razdjelnik()
                 Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -393,6 +409,37 @@ private fun RedakPostavke(ikona: String, naziv: String, opis: String, opisBoja: 
             )
         }
     }
+}
+
+private val widgeti = listOf(
+    Triple("Stanje i brzi unos", "Stanje, ulaz i izlaz u ciklusu te gumbi · 4×2", StanjeWidget::class.java),
+    Triple("Samo stanje", "Stanje računa · 2×1", StanjeMaliWidget::class.java),
+    Triple("Gumbi − i +", "Brzi unos troška ili prihoda · 2×1", BrziUnosWidget::class.java),
+    Triple("Gumb +", "Brzi unos prihoda · 1×1", BrziPrihodWidget::class.java),
+    Triple("Gumb −", "Brzi unos troška · 1×1", BrziTrosakWidget::class.java),
+)
+
+@Composable
+private fun BiracWidgetaDijalog(onOdabir: (Class<out AppWidgetProvider>) -> Unit, onZatvori: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onZatvori,
+        containerColor = Neon.Sheet,
+        title = { Text("Koji widget želite dodati?", style = Tip.tijelo.copy(fontSize = 18.sp)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                widgeti.forEach { (naziv, opis, klasa) ->
+                    Column(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                            .clickable(role = Role.Button) { onOdabir(klasa) }.padding(horizontal = 8.dp, vertical = 12.dp),
+                    ) {
+                        Text(naziv, style = Tip.tijelo)
+                        Text(opis, style = Tip.malo)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onZatvori) { Text("Odustani", color = Neon.TekstSiv) } },
+    )
 }
 
 @Composable

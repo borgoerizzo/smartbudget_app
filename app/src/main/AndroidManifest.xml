@@ -63,6 +63,42 @@
                 android:resource="@xml/widget_mali_info" />
         </receiver>
 
+        <receiver
+            android:name=".widget.BrziUnosWidget"
+            android:exported="false"
+            android:label="@string/widget_brzi_oba_naziv">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_brzi_oba_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.BrziPrihodWidget"
+            android:exported="false"
+            android:label="@string/widget_brzi_prihod_naziv">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_brzi_prihod_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.BrziTrosakWidget"
+            android:exported="false"
+            android:label="@string/widget_brzi_trosak_naziv">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_brzi_trosak_info" />
+        </receiver>
+
         <!-- Dnevni podsjetnik i tjedni pregled; nakon ponovnog pokretanja ili promjene vremena alarmi se ponovno postavljaju -->
         <receiver
             android:name=".data.AlarmPrijemnik"

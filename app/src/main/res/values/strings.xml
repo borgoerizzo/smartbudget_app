@@ -10,4 +10,12 @@
     <string name="brzi_unos">Brzi unos</string>
     <string name="widget_mali_opis">Samo stanje računa (mali widget)</string>
     <string name="widget_mali_naziv">SmartBudget stanje</string>
+    <string name="widget_brzi_oba_naziv">SmartBudget − i +</string>
+    <string name="widget_brzi_oba_opis">Gumbi − i + za brzi unos troška ili prihoda</string>
+    <string name="widget_brzi_prihod_naziv">SmartBudget + prihod</string>
+    <string name="widget_brzi_prihod_opis">Gumb + za brzi unos prihoda</string>
+    <string name="widget_brzi_trosak_naziv">SmartBudget − trošak</string>
+    <string name="widget_brzi_trosak_opis">Gumb − za brzi unos troška</string>
+    <string name="widget_dodaj_prihod_opis">Dodaj prihod</string>
+    <string name="widget_dodaj_trosak_opis">Dodaj trošak</string>
 </resources>

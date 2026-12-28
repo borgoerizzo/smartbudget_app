@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:baselineAligned="false"
+    android:orientation="horizontal"
+    android:padding="4dp">
+
+    <ImageView
+        android:id="@+id/brzi_trosak"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_marginEnd="4dp"
+        android:layout_weight="1"
+        android:background="@drawable/widget_brzi_minus"
+        android:contentDescription="@string/widget_dodaj_trosak_opis"
+        android:padding="6dp"
+        android:scaleType="centerInside"
+        android:src="@drawable/ic_widget_minus" />
+
+    <ImageView
+        android:id="@+id/brzi_prihod"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_marginStart="4dp"
+        android:layout_weight="1"
+        android:background="@drawable/widget_brzi_plus"
+        android:contentDescription="@string/widget_dodaj_prihod_opis"
+        android:padding="6dp"
+        android:scaleType="centerInside"
+        android:src="@drawable/ic_widget_plus" />
+</LinearLayout>
